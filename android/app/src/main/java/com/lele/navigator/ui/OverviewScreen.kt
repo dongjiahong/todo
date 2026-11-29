@@ -117,7 +117,7 @@ fun OverviewScreen(
                 modifier = Modifier.size(30.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.MoreHoriz,
+                    imageVector = Icons.Rounded.Settings,
                     contentDescription = "设置",
                     tint = c.accentBlue,
                     modifier = Modifier.size(20.dp)

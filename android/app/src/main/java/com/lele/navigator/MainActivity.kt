@@ -80,7 +80,7 @@ fun NavigatorRoot(vm: NavigatorViewModel = viewModel()) {
     var showAddList by remember { mutableStateOf(false) }
     var editingList by remember { mutableStateOf<TaskListItem?>(null) }
     var showSyncSheet by remember { mutableStateOf(false) }
-    var showSettingsSheet by remember { mutableStateOf(false) }
+    var showSettingsScreen by remember { mutableStateOf(false) }
     var showTagSheet by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
     var lastBackPressMs by remember { mutableLongStateOf(0L) }
@@ -112,6 +112,7 @@ fun NavigatorRoot(vm: NavigatorViewModel = viewModel()) {
     BackHandler(enabled = true) {
         when {
             inspectorTaskId != null -> inspectorTaskId = null
+            showSettingsScreen -> showSettingsScreen = false
             state.editingTaskId != null -> vm.setEditingTask(null)
             drawerState.isOpen && quickQuery.isNotEmpty() -> quickQuery = ""
             drawerState.isOpen -> scope.launch { drawerState.close() }
@@ -130,7 +131,7 @@ fun NavigatorRoot(vm: NavigatorViewModel = viewModel()) {
 
     ModalNavigationDrawer(
         drawerState = drawerState,
-        gesturesEnabled = state.editingTaskId == null,
+        gesturesEnabled = state.editingTaskId == null && !showSettingsScreen,
         drawerContent = {
             ModalDrawerSheet(
                 drawerContainerColor = c.hubBackground,
@@ -163,7 +164,10 @@ fun NavigatorRoot(vm: NavigatorViewModel = viewModel()) {
                         showAddList = true
                     },
                     onOpenSync = { showSyncSheet = true },
-                    onOpenSettings = { showSettingsSheet = true },
+                    onOpenSettings = {
+                        scope.launch { drawerState.close() }
+                        showSettingsScreen = true
+                    },
                     onOpenTagManager = { showTagSheet = true }
                 )
             }
@@ -193,6 +197,19 @@ fun NavigatorRoot(vm: NavigatorViewModel = viewModel()) {
                     onOpenDrawer = { scope.launch { drawerState.open() } },
                     onNavigate = { next -> route = next },
                     onOpenInspector = { inspectorTaskId = it }
+                )
+            }
+
+            AnimatedVisibility(
+                visible = showSettingsScreen,
+                enter = slideInHorizontally(animationSpec = tween(220)) { it } + fadeIn(animationSpec = tween(180)),
+                exit = slideOutHorizontally(animationSpec = tween(200)) { it } + fadeOut(animationSpec = tween(160))
+            ) {
+                SettingsScreen(
+                    state = state,
+                    vm = vm,
+                    onBack = { showSettingsScreen = false },
+                    onOpenSync = { showSyncSheet = true }
                 )
             }
 
@@ -317,17 +334,6 @@ fun NavigatorRoot(vm: NavigatorViewModel = viewModel()) {
         )
     }
 
-    if (showSettingsSheet) {
-        SettingsSheet(
-            state = state,
-            vm = vm,
-            onDismiss = { showSettingsSheet = false },
-            onOpenSync = {
-                showSettingsSheet = false
-                showSyncSheet = true
-            }
-        )
-    }
 
     if (showTagSheet) {
         TagManagerSheet(
