@@ -761,9 +761,9 @@ final class NavigatorStore {
             ids = orderedHierarchy(from: todayTasks, includeCompletedChildren: showDone).map(\.id)
         case .scheduled:
             let items = scheduledTasks
-            let grouped = Dictionary(grouping: items) { DateHelper.upcomingGroupTitle(for: $0.dueAt) }
+            let grouped = Dictionary(grouping: items) { DateHelper.scheduledGroupTitle(for: $0.dueAt) }
             let orderedKeys = items.reduce(into: [String]()) { acc, item in
-                let k = DateHelper.upcomingGroupTitle(for: item.dueAt)
+                let k = DateHelper.scheduledGroupTitle(for: item.dueAt)
                 if !acc.contains(k) { acc.append(k) }
             }
             for day in orderedKeys {
@@ -773,9 +773,9 @@ final class NavigatorStore {
             ids = orderedHierarchy(from: flaggedTasks, includeCompletedChildren: showDone).map(\.id)
         case .completed:
             let items = completedTasks
-            let grouped = Dictionary(grouping: items) { DateHelper.logbookGroupTitle(for: $0.completedAt) }
+            let grouped = Dictionary(grouping: items) { DateHelper.completedGroupTitle(for: $0.completedAt) }
             let orderedKeys = items.reduce(into: [String]()) { acc, item in
-                let k = DateHelper.logbookGroupTitle(for: item.completedAt)
+                let k = DateHelper.completedGroupTitle(for: item.completedAt)
                 if !acc.contains(k) { acc.append(k) }
             }
             for day in orderedKeys {
@@ -1074,48 +1074,6 @@ final class NavigatorStore {
         reload()
     }
 
-    // MARK: - Structured Subtasks
-
-    func addSubtask(to taskID: String, title: String) {
-        let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else { return }
-        patchTask(id: taskID, rescheduleNotifications: false) { t, now in
-            let nextOrder = (t.subtasks.map(\.order).max() ?? -1) + 1
-            t.subtasks.append(SubtaskItem(
-                id: "s_\(UUID().uuidString.prefix(8).lowercased())",
-                title: clean,
-                done: false,
-                order: nextOrder
-            ))
-            t.stamps?["subtasks"] = now
-        }
-    }
-
-    func toggleSubtask(taskID: String, subtaskID: String) {
-        patchTask(id: taskID, rescheduleNotifications: false) { t, now in
-            if let idx = t.subtasks.firstIndex(where: { $0.id == subtaskID }) {
-                t.subtasks[idx].done.toggle()
-                t.stamps?["subtasks"] = now
-            }
-        }
-    }
-
-    func updateSubtaskTitle(taskID: String, subtaskID: String, title: String) {
-        debouncedPatchTask(id: taskID) { t, now in
-            if let idx = t.subtasks.firstIndex(where: { $0.id == subtaskID }) {
-                t.subtasks[idx].title = title
-                t.stamps?["subtasks"] = now
-            }
-        }
-    }
-
-    func deleteSubtask(taskID: String, subtaskID: String) {
-        patchTask(id: taskID, rescheduleNotifications: false) { t, now in
-            t.subtasks.removeAll { $0.id == subtaskID }
-            t.stamps?["subtasks"] = now
-        }
-    }
-
     // MARK: - Attachments
 
     func attachImage(to taskID: String, data: Data, ext: String = "png") {
@@ -1244,12 +1202,12 @@ final class NavigatorStore {
                 f.dateFormat = "HH:mm"
                 let t = f.string(from: Date(timeIntervalSince1970: Double(syncStatus.syncedAt) / 1000.0))
                 if onlinePaired > 0 {
-                    return (NavTheme.logbookGreen, "已同步 · \(t)", "\(onlinePaired) 台设备在线")
+                    return (NavTheme.successGreen, "已同步 · \(t)", "\(onlinePaired) 台设备在线")
                 }
-                return (NavTheme.logbookGreen.opacity(0.75), "已同步 · \(t)", "已配对设备当前离线")
+                return (NavTheme.successGreen.opacity(0.75), "已同步 · \(t)", "已配对设备当前离线")
             }
             if onlinePaired > 0 {
-                return (NavTheme.logbookGreen, "\(onlinePaired) 台在线", "点击立即同步")
+                return (NavTheme.successGreen, "\(onlinePaired) 台在线", "点击立即同步")
             }
             return (.gray, "已配对 · 离线", "等待设备加入同一 Wi-Fi")
         }

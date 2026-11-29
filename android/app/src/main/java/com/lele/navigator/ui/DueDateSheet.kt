@@ -22,8 +22,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lele.navigator.model.DateUtils
-import com.lele.navigator.ui.components.ThingsDivider
-import com.lele.navigator.ui.theme.ThingsTheme
+import com.lele.navigator.ui.components.ReminderDivider
+import com.lele.navigator.ui.theme.RemindersTheme
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -32,7 +32,7 @@ import java.time.format.DateTimeFormatter
 import java.time.temporal.TemporalAdjusters
 
 /**
- * Things 3-inspired Date, Time & Repeat bottom sheet.
+ * Apple Reminders-style Date, Time & Repeat bottom sheet.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -42,7 +42,7 @@ fun DueDateSheet(
     onApply: (String?, String?) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val c = ThingsTheme.colors
+    val c = RemindersTheme.colors
     val parsed = remember(currentDue) { DateUtils.parseDue(currentDue) }
     var selectedDate by remember { mutableStateOf(parsed?.toLocalDate() ?: LocalDate.now()) }
     var displayedMonth by remember { mutableStateOf(YearMonth.from(selectedDate)) }
@@ -91,7 +91,7 @@ fun DueDateSheet(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    text = "何时",
+                    text = "日期与时间",
                     color = c.inkPrimary,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold
@@ -126,7 +126,7 @@ fun DueDateSheet(
                         title = "今天",
                         sub = "${today.monthValue}/${today.dayOfMonth}",
                         icon = Icons.Rounded.Star,
-                        iconTint = c.todayGold,
+                        iconTint = c.flaggedOrange,
                         selected = selectedDate == today,
                         modifier = Modifier.weight(1f)
                     ) {
@@ -161,7 +161,7 @@ fun DueDateSheet(
                         title = "下周一",
                         sub = "${nextMon.monthValue}/${nextMon.dayOfMonth}",
                         icon = Icons.Rounded.CalendarMonth,
-                        iconTint = c.upcomingCoral,
+                        iconTint = c.scheduledRed,
                         selected = selectedDate == nextMon,
                         modifier = Modifier.weight(1f)
                     ) {
@@ -342,7 +342,7 @@ fun DueDateSheet(
                 }
             }
 
-            ThingsDivider()
+            ReminderDivider()
 
             // 4. Repeat Cycle
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -393,7 +393,7 @@ private fun PresetTile(
     modifier: Modifier,
     onClick: () -> Unit
 ) {
-    val c = ThingsTheme.colors
+    val c = RemindersTheme.colors
     val shape = RoundedCornerShape(12.dp)
     Row(
         modifier = modifier
@@ -418,7 +418,7 @@ private fun PresetTile(
 
 @Composable
 private fun SelectablePill(label: String, selected: Boolean, onClick: () -> Unit) {
-    val c = ThingsTheme.colors
+    val c = RemindersTheme.colors
     val shape = RoundedCornerShape(9.dp)
     Box(
         modifier = Modifier
@@ -443,7 +443,7 @@ private fun SelectablePill(label: String, selected: Boolean, onClick: () -> Unit
 
 @Composable
 private fun SmallCircleIconButton(icon: ImageVector, desc: String, onClick: () -> Unit) {
-    val c = ThingsTheme.colors
+    val c = RemindersTheme.colors
     Box(
         modifier = Modifier
             .size(30.dp)

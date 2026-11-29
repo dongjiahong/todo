@@ -620,50 +620,6 @@ class NavigatorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    // MARK: - Subtasks
-
-    fun addSubtask(taskId: String, title: String) {
-        val clean = title.trim()
-        if (clean.isEmpty()) return
-        updateTask(taskId) { t, now ->
-            val nextOrder = (t.subtasks.maxOfOrNull { it.order } ?: -1) + 1
-            val item = SubtaskItem(
-                id = "s_${UUID.randomUUID().toString().take(8)}",
-                title = clean,
-                done = false,
-                order = nextOrder
-            )
-            t.copy(subtasks = t.subtasks + item, stamps = t.stamps + ("subtasks" to now))
-        }
-    }
-
-    fun toggleSubtask(taskId: String, subtaskId: String) {
-        updateTask(taskId) { t, now ->
-            t.copy(
-                subtasks = t.subtasks.map { if (it.id == subtaskId) it.copy(done = !it.done) else it },
-                stamps = t.stamps + ("subtasks" to now)
-            )
-        }
-    }
-
-    fun updateSubtaskTitle(taskId: String, subtaskId: String, title: String) {
-        updateTask(taskId, debounced = true) { t, now ->
-            t.copy(
-                subtasks = t.subtasks.map { if (it.id == subtaskId) it.copy(title = title) else it },
-                stamps = t.stamps + ("subtasks" to now)
-            )
-        }
-    }
-
-    fun deleteSubtask(taskId: String, subtaskId: String) {
-        updateTask(taskId) { t, now ->
-            t.copy(
-                subtasks = t.subtasks.filterNot { it.id == subtaskId },
-                stamps = t.stamps + ("subtasks" to now)
-            )
-        }
-    }
-
     // MARK: - Sync / Tags / Export / Attachments
 
     fun refreshSyncStatus() {

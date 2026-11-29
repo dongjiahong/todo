@@ -82,7 +82,7 @@ type Task struct {
 	Flagged     bool             `json:"flagged,omitempty"`
 	Priority    int              `json:"priority,omitempty"` // 0=none, 1=low, 2=medium, 3=high
 	URL         string           `json:"url,omitempty"`
-	Subtasks    []Subtask        `json:"subtasks"`
+	Subtasks    []Subtask        `json:"subtasks,omitempty"`
 	TagIDs      []string         `json:"tagIds"`
 	DueAt       string           `json:"dueAt,omitempty"`       // Local "YYYY-MM-DDTHH:mm"
 	RepeatRule  RepeatRule       `json:"repeatRule,omitempty"`

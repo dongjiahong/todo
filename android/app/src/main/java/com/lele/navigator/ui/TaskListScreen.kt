@@ -55,10 +55,10 @@ import com.lele.navigator.model.TagColors
 import com.lele.navigator.model.TaskDisplayRow
 import com.lele.navigator.model.TaskItem
 import com.lele.navigator.ui.components.MiniProgressRing
-import com.lele.navigator.ui.components.ThingsCheckbox
-import com.lele.navigator.ui.components.ThingsDivider
-import com.lele.navigator.ui.components.ThingsPill
-import com.lele.navigator.ui.theme.ThingsTheme
+import com.lele.navigator.ui.components.ReminderCheckbox
+import com.lele.navigator.ui.components.ReminderDivider
+import com.lele.navigator.ui.components.ReminderPill
+import com.lele.navigator.ui.theme.RemindersTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -74,7 +74,7 @@ fun TaskListScreen(
     onNavigate: (NavRoute) -> Unit,
     onOpenInspector: (String) -> Unit
 ) {
-    val c = ThingsTheme.colors
+    val c = RemindersTheme.colors
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     var showCompleted by remember(route) { mutableStateOf(false) }
@@ -107,9 +107,9 @@ fun TaskListScreen(
 
     val (pageTitle, titleColor) = when (route) {
         NavRoute.Today -> "今天" to c.accentBlue
-        NavRoute.Scheduled -> "计划" to c.upcomingCoral
+        NavRoute.Scheduled -> "计划" to c.scheduledRed
         NavRoute.All -> "全部" to c.inkPrimary
-        NavRoute.Flagged -> "旗标" to c.todayGold
+        NavRoute.Flagged -> "旗标" to c.flaggedOrange
         NavRoute.Completed -> "完成" to c.completedGray
         is NavRoute.CustomList -> {
             val l = state.listFor(route.listId)
@@ -120,7 +120,6 @@ fun TaskListScreen(
             val t = state.liveTags.firstOrNull { it.id == route.tagId }
             "#${t?.label ?: "标签"}" to (t?.let { TagColors.colorFor(it.hue) } ?: c.accentBlue)
         }
-        NavRoute.Overview -> "全部" to c.inkPrimary
     }
 
     val headerRemainingCount: Int? = when (route) {
@@ -132,7 +131,6 @@ fun TaskListScreen(
         is NavRoute.CustomList -> state.activeTasksInList(route.listId).size
         NavRoute.AllTags -> state.allTaggedActiveTasks().size
         is NavRoute.Tag -> state.activeTasksForTag(route.tagId).size
-        NavRoute.Overview -> state.allActiveTasks.size
     }
 
     val completedForSection = remember(route, state.tasks) {
@@ -144,7 +142,6 @@ fun TaskListScreen(
             is NavRoute.CustomList -> state.completedTasksInList(route.listId)
             NavRoute.AllTags -> state.liveTasks.filter { it.isDone && it.tagIds.isNotEmpty() }
             is NavRoute.Tag -> state.liveTasks.filter { it.isDone && it.tagIds.contains(route.tagId) }
-            NavRoute.Overview -> state.completedTasks
         }
     }
 
@@ -361,7 +358,7 @@ fun TaskListScreen(
             QuickSwitchPill(
                 label = "计划",
                 count = state.scheduledTasks.size,
-                tint = c.upcomingCoral,
+                tint = c.scheduledRed,
                 selected = route == NavRoute.Scheduled
             ) {
                 dismissEditing()
@@ -370,7 +367,7 @@ fun TaskListScreen(
             QuickSwitchPill(
                 label = "旗标",
                 count = state.flaggedTasks.size,
-                tint = c.todayGold,
+                tint = c.flaggedOrange,
                 selected = route == NavRoute.Flagged
             ) {
                 dismissEditing()
@@ -422,7 +419,7 @@ fun TaskListScreen(
             }
         }
 
-        ThingsDivider(insetStart = 16.dp)
+        ReminderDivider(insetStart = 16.dp)
 
         // Main Scrollable Reminder Stream
         LazyColumn(
@@ -435,7 +432,7 @@ fun TaskListScreen(
             contentPadding = PaddingValues(bottom = 84.dp)
         ) {
             when (route) {
-                NavRoute.All, NavRoute.Overview -> {
+                NavRoute.All -> {
                     state.liveLists.forEach { list ->
                         val listTint = ListStyle.colorFor(list.color)
                         val rows = state.orderedHierarchy(state.activeTasksInList(list.id), includeCompletedChildren = showCompleted)
@@ -466,14 +463,14 @@ fun TaskListScreen(
                         }
                         item(key = "phantom_${list.id}") {
                             PhantomRow(onClick = { spawnInlineForRoute(list.id) })
-                            ThingsDivider(insetStart = 16.dp)
+                            ReminderDivider(insetStart = 16.dp)
                         }
                     }
                 }
 
                 NavRoute.Scheduled -> {
                     val items = state.scheduledTasks
-                    val grouped = items.groupBy { DateUtils.upcomingGroupLabel(it.dueAt) }
+                    val grouped = items.groupBy { DateUtils.scheduledGroupLabel(it.dueAt) }
                     if (grouped.isEmpty()) {
                         item(key = "empty_sched") {
                             EmptyStreamHint("暂无已安排日期的提醒事项")
@@ -515,7 +512,7 @@ fun TaskListScreen(
                 }
 
                 NavRoute.Completed -> {
-                    val grouped = state.completedTasks.groupBy { DateUtils.logbookDay(it.completedAt) }
+                    val grouped = state.completedTasks.groupBy { DateUtils.completedDay(it.completedAt) }
                     if (grouped.isEmpty()) {
                         item(key = "empty_done") {
                             EmptyStreamHint("暂无已完成的提醒事项")
@@ -680,7 +677,7 @@ fun TaskListScreen(
                             state.liveTags.forEach { tag ->
                                 val on = t.tagIds.contains(tag.id)
                                 val col = TagColors.colorFor(tag.hue)
-                                ThingsPill(
+                                ReminderPill(
                                     text = "#${tag.label}",
                                     textColor = if (on) Color.White else col,
                                     backgroundColor = if (on) col else col.copy(alpha = 0.14f),
@@ -717,7 +714,7 @@ private fun QuickSwitchPill(
     selected: Boolean,
     onClick: () -> Unit
 ) {
-    val c = ThingsTheme.colors
+    val c = RemindersTheme.colors
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -744,7 +741,7 @@ private fun QuickSwitchPill(
 
 @Composable
 private fun EmptyStreamHint(text: String) {
-    val c = ThingsTheme.colors
+    val c = RemindersTheme.colors
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -776,7 +773,7 @@ private fun ReminderRow(
     val childCount = row.childCount
     val isCollapsed = state.collapsedParentIds.contains(task.id)
     val isCompleting = state.completingTaskIds.contains(task.id)
-    val c = ThingsTheme.colors
+    val c = RemindersTheme.colors
     val context = LocalContext.current
     val isEditing = state.editingTaskId == task.id
     val taskTags = remember(task.tagIds, state.tags) {
@@ -806,8 +803,8 @@ private fun ReminderRow(
         backgroundContent = {
             val dir = dismissState.dismissDirection
             val bg = when (dir) {
-                SwipeToDismissBoxValue.StartToEnd -> c.logbookGreen
-                SwipeToDismissBoxValue.EndToStart -> c.todayGold
+                SwipeToDismissBoxValue.StartToEnd -> c.successGreen
+                SwipeToDismissBoxValue.EndToStart -> c.flaggedOrange
                 else -> Color.Transparent
             }
             val align = if (dir == SwipeToDismissBoxValue.StartToEnd) Alignment.CenterStart else Alignment.CenterEnd
@@ -839,7 +836,7 @@ private fun ReminderRow(
                     .fillMaxWidth()
                     .padding(start = if (isSubtask) 36.dp else 10.dp, end = 12.dp, top = 5.dp, bottom = 5.dp)
             ) {
-                ThingsCheckbox(
+                ReminderCheckbox(
                     checked = task.isDone || isCompleting,
                     tint = accentTint,
                     onCheckedChange = { vm.toggleCompleteAnimated(task.id) }
@@ -944,7 +941,7 @@ private fun ReminderRow(
                             modifier = Modifier.padding(top = 3.dp)
                         ) {
                             val dueInfo = DateUtils.dueLabel(task.dueAt, task.isDone)
-                            ThingsPill(
+                            ReminderPill(
                                 text = dueInfo?.first ?: "添加日期",
                                 textColor = when (dueInfo?.second) {
                                     2 -> c.danger
@@ -955,20 +952,20 @@ private fun ReminderRow(
                                 icon = Icons.Rounded.CalendarToday,
                                 onClick = onOpenDue
                             )
-                            ThingsPill(
+                            ReminderPill(
                                 text = if (taskTags.isEmpty()) "#" else "# ${taskTags.size}",
                                 textColor = if (taskTags.isEmpty()) c.inkSecondary else c.accentBlue,
                                 backgroundColor = if (taskTags.isEmpty()) c.subtleFill else c.accentBlueSoft,
                                 onClick = onOpenTags
                             )
-                            ThingsPill(
+                            ReminderPill(
                                 text = if (task.flagged) "已标旗" else "旗标",
-                                textColor = if (task.flagged) c.todayGold else c.inkSecondary,
-                                backgroundColor = if (task.flagged) c.todayGoldSoft else c.subtleFill,
+                                textColor = if (task.flagged) c.flaggedOrange else c.inkSecondary,
+                                backgroundColor = if (task.flagged) c.flaggedOrangeSoft else c.subtleFill,
                                 icon = Icons.Rounded.Flag,
                                 onClick = { vm.toggleFlag(task.id) }
                             )
-                            ThingsPill(
+                            ReminderPill(
                                 text = if (task.attachments.isEmpty()) "图片" else "图片 ${task.attachments.size}",
                                 textColor = if (task.attachments.isEmpty()) c.inkSecondary else c.accentBlue,
                                 backgroundColor = if (task.attachments.isEmpty()) c.subtleFill else c.accentBlueSoft,
@@ -976,7 +973,7 @@ private fun ReminderRow(
                                 onClick = onPickPhoto
                             )
                             if (!isSubtask && !task.isDone) {
-                                ThingsPill(
+                                ReminderPill(
                                     text = "+ 子任务",
                                     textColor = c.inkSecondary,
                                     backgroundColor = c.subtleFill,
@@ -984,7 +981,7 @@ private fun ReminderRow(
                                 )
                             }
                             if (vm.canIndentTask(task.id)) {
-                                ThingsPill(
+                                ReminderPill(
                                     text = "缩进",
                                     textColor = c.inkSecondary,
                                     backgroundColor = c.subtleFill,
@@ -992,7 +989,7 @@ private fun ReminderRow(
                                 )
                             }
                             if (vm.canOutdentTask(task.id)) {
-                                ThingsPill(
+                                ReminderPill(
                                     text = "取消缩进",
                                     textColor = c.inkSecondary,
                                     backgroundColor = c.subtleFill,
@@ -1054,9 +1051,7 @@ private fun ReminderRow(
                         }
 
                         val dueInfo = DateUtils.dueLabel(task.dueAt, task.isDone)
-                        val treeProgress = if (isSubtask) 0 to 0 else state.subtaskProgress(task.id)
-                        val progressDone = if (treeProgress.second > 0) treeProgress.first else task.checklistDone
-                        val progressTotal = if (treeProgress.second > 0) treeProgress.second else task.checklistTotal
+                        val (progressDone, progressTotal) = if (isSubtask) 0 to 0 else state.subtaskProgress(task.id)
                         val hasMeta = dueInfo != null || taskTags.isNotEmpty() || progressTotal > 0 || showListBadge
                         if (hasMeta) {
                             FlowRow(
@@ -1144,7 +1139,7 @@ private fun ReminderRow(
                         Icon(
                             imageVector = Icons.Rounded.Flag,
                             contentDescription = "已标旗",
-                            tint = c.todayGold,
+                            tint = c.flaggedOrange,
                             modifier = Modifier.size(14.dp)
                         )
                     }
@@ -1155,7 +1150,7 @@ private fun ReminderRow(
                         Icon(
                             imageVector = Icons.Rounded.Info,
                             contentDescription = "检查器详情",
-                            tint = if (isEditing) c.todayGold else c.inkTertiary,
+                            tint = if (isEditing) c.flaggedOrange else c.inkTertiary,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -1180,7 +1175,7 @@ private fun ReminderRow(
                     }
                 }
             }
-            ThingsDivider(insetStart = if (isSubtask) 72.dp else 46.dp)
+            ReminderDivider(insetStart = if (isSubtask) 72.dp else 46.dp)
         }
     }
 }
@@ -1282,7 +1277,7 @@ private fun InlineThumbnailsRow(
 
 @Composable
 private fun PhantomRow(onClick: () -> Unit) {
-    val c = ThingsTheme.colors
+    val c = RemindersTheme.colors
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier

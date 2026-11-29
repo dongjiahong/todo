@@ -8,8 +8,7 @@ enum NavTheme {
     static let allDark = Color(red: 0.282, green: 0.282, blue: 0.290)         // #48484A (All)
     static let flaggedOrange = Color(red: 1.000, green: 0.584, blue: 0.000)   // #FF9500 (Flagged)
     static let completedGray = Color(red: 0.431, green: 0.431, blue: 0.451)   // #6E6E73 (Completed)
-    static let logbookGreen = Color(red: 0.204, green: 0.780, blue: 0.349)    // #34C759
-    static let todayGold = flaggedOrange
+    static let successGreen = Color(red: 0.204, green: 0.780, blue: 0.349)    // #34C759
     static let danger = scheduledRed
 
     static func listColor(for color: ListColor) -> Color {
@@ -84,7 +83,7 @@ struct MiniProgressRing: View {
             Circle()
                 .trim(from: 0, to: fraction)
                 .stroke(
-                    done == total && total > 0 ? NavTheme.logbookGreen : NavTheme.accentBlue,
+                    done == total && total > 0 ? NavTheme.successGreen : NavTheme.accentBlue,
                     style: StrokeStyle(lineWidth: 1.5, lineCap: .round)
                 )
                 .rotationEffect(.degrees(-90))

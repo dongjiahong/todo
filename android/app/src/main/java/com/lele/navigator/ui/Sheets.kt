@@ -44,14 +44,14 @@ import com.lele.navigator.model.TagColors
 import com.lele.navigator.model.TagItem
 import com.lele.navigator.model.TaskListItem
 import com.lele.navigator.notify.ReminderScheduler
-import com.lele.navigator.ui.components.ThingsDivider
-import com.lele.navigator.ui.components.ThingsPill
-import com.lele.navigator.ui.theme.ThingsTheme
+import com.lele.navigator.ui.components.ReminderDivider
+import com.lele.navigator.ui.components.ReminderPill
+import com.lele.navigator.ui.theme.RemindersTheme
 import kotlinx.coroutines.delay
 
 @Composable
 fun SheetDragHandle() {
-    val c = ThingsTheme.colors
+    val c = RemindersTheme.colors
     Box(
         modifier = Modifier
             .padding(top = 10.dp, bottom = 4.dp)
@@ -69,7 +69,7 @@ fun CleanRoundedInput(
     placeholder: String,
     keyboardType: KeyboardType = KeyboardType.Text
 ) {
-    val c = ThingsTheme.colors
+    val c = RemindersTheme.colors
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -104,7 +104,7 @@ fun AddListSheet(
     onSave: (String, String, String) -> Unit,
     onDelete: (() -> Unit)? = null
 ) {
-    val c = ThingsTheme.colors
+    val c = RemindersTheme.colors
     var name by remember(editing?.id) { mutableStateOf(editing?.name ?: "") }
     var color by remember(editing?.id) { mutableStateOf(editing?.color ?: "blue") }
     var icon by remember(editing?.id) { mutableStateOf(editing?.icon ?: "list") }
@@ -230,7 +230,7 @@ fun AddListSheet(
             }
 
             if (editing != null && canDelete && onDelete != null) {
-                ThingsDivider()
+                ReminderDivider()
                 Text(
                     text = "删除列表",
                     fontSize = 15.sp,
@@ -262,7 +262,7 @@ fun QuickCaptureSheet(
     onDismiss: () -> Unit,
     onSave: (String, String, Boolean, List<String>, String?) -> Unit
 ) {
-    val c = ThingsTheme.colors
+    val c = RemindersTheme.colors
     var title by remember { mutableStateOf("") }
     var listId by remember { mutableStateOf(defaultListId) }
     var flagged by remember { mutableStateOf(defaultFlagged) }
@@ -336,24 +336,24 @@ fun QuickCaptureSheet(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 val dueLabel = DateUtils.dueLabel(dueAt)?.first
-                ThingsPill(
+                ReminderPill(
                     text = dueLabel ?: "添加日期",
                     textColor = if (dueAt != null) c.accentBlue else c.inkSecondary,
                     backgroundColor = if (dueAt != null) c.accentBlueSoft else c.subtleFill,
                     icon = Icons.Rounded.CalendarToday,
                     onClick = { showDueSheet = true }
                 )
-                ThingsPill(
+                ReminderPill(
                     text = "旗标",
-                    textColor = if (flagged) c.todayGold else c.inkSecondary,
-                    backgroundColor = if (flagged) c.todayGoldSoft else c.subtleFill,
+                    textColor = if (flagged) c.flaggedOrange else c.inkSecondary,
+                    backgroundColor = if (flagged) c.flaggedOrangeSoft else c.subtleFill,
                     icon = Icons.Rounded.Flag,
                     onClick = { flagged = !flagged }
                 )
                 lists.forEach { list ->
                     val on = listId == list.id
                     val col = ListStyle.colorFor(list.color)
-                    ThingsPill(
+                    ReminderPill(
                         text = list.name,
                         textColor = if (on) Color.White else c.inkSecondary,
                         backgroundColor = if (on) col else c.subtleFill,
@@ -364,7 +364,7 @@ fun QuickCaptureSheet(
                 tags.forEach { tag ->
                     val on = selectedTags.contains(tag.id)
                     val col = TagColors.colorFor(tag.hue)
-                    ThingsPill(
+                    ReminderPill(
                         text = "#${tag.label}",
                         textColor = if (on) Color.White else col,
                         backgroundColor = if (on) col else col.copy(alpha = 0.14f),
@@ -375,7 +375,7 @@ fun QuickCaptureSheet(
                 }
             }
 
-            ThingsDivider()
+            ReminderDivider()
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -421,7 +421,7 @@ fun SyncPairingSheet(
     vm: NavigatorViewModel,
     onDismiss: () -> Unit
 ) {
-    val c = ThingsTheme.colors
+    val c = RemindersTheme.colors
     val context = LocalContext.current
     val sync = state.syncStatus
 
@@ -463,7 +463,7 @@ fun SyncPairingSheet(
                 Icon(
                     imageVector = Icons.Rounded.Wifi,
                     contentDescription = null,
-                    tint = if (sync.running) c.logbookGreen else c.inkTertiary,
+                    tint = if (sync.running) c.successGreen else c.inkTertiary,
                     modifier = Modifier.size(20.dp)
                 )
                 Spacer(Modifier.width(7.dp))
@@ -477,14 +477,14 @@ fun SyncPairingSheet(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))
-                        .background(if (sync.running) c.logbookGreenSoft else c.subtleFill)
+                        .background(if (sync.running) c.successGreenSoft else c.subtleFill)
                         .padding(horizontal = 8.dp, vertical = 3.dp)
                 ) {
                     Text(
                         text = if (sync.running) "UDP + HTTP 运行中" else "未启动",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (sync.running) c.logbookGreen else c.inkSecondary
+                        color = if (sync.running) c.successGreen else c.inkSecondary
                     )
                 }
             }
@@ -596,11 +596,11 @@ fun SyncPairingSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
-                        .background(c.logbookGreenSoft)
+                        .background(c.successGreenSoft)
                         .padding(horizontal = 12.dp, vertical = 9.dp)
                 ) {
-                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = c.logbookGreen, modifier = Modifier.size(16.dp))
-                    Text(msg, fontSize = 12.5.sp, color = c.logbookGreen, fontWeight = FontWeight.Medium)
+                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = c.successGreen, modifier = Modifier.size(16.dp))
+                    Text(msg, fontSize = 12.5.sp, color = c.successGreen, fontWeight = FontWeight.Medium)
                 }
             }
             errorMsg?.let { msg ->
@@ -659,7 +659,7 @@ fun SyncPairingSheet(
                                     Modifier
                                         .size(8.dp)
                                         .clip(CircleShape)
-                                        .background(if (peer.online) c.logbookGreen else c.inkTertiary.copy(alpha = 0.5f))
+                                        .background(if (peer.online) c.successGreen else c.inkTertiary.copy(alpha = 0.5f))
                                 )
                                 Spacer(Modifier.width(10.dp))
                                 Column(Modifier.weight(1f)) {
@@ -708,7 +708,7 @@ fun SyncPairingSheet(
                                 }
                             }
                             if (idx < sync.pairedPeers.lastIndex) {
-                                ThingsDivider(insetStart = 30.dp)
+                                ReminderDivider(insetStart = 30.dp)
                             }
                         }
                     }
@@ -760,7 +760,7 @@ fun SyncPairingSheet(
                                     Modifier
                                         .size(8.dp)
                                         .clip(CircleShape)
-                                        .background(c.logbookGreen)
+                                        .background(c.successGreen)
                                 )
                                 Spacer(Modifier.width(10.dp))
                                 Column(Modifier.weight(1f)) {
@@ -792,7 +792,7 @@ fun SyncPairingSheet(
                                 )
                             }
                             if (idx < sync.discoveredPeers.lastIndex) {
-                                ThingsDivider(insetStart = 30.dp)
+                                ReminderDivider(insetStart = 30.dp)
                             }
                         }
                     }
@@ -892,7 +892,7 @@ fun SettingsSheet(
     onDismiss: () -> Unit,
     onOpenSync: () -> Unit
 ) {
-    val c = ThingsTheme.colors
+    val c = RemindersTheme.colors
     val context = LocalContext.current
     var notifGranted by remember { mutableStateOf(ReminderScheduler.hasNotificationPermission(context)) }
     val notifLauncher = rememberLauncherForActivityResult(
@@ -994,7 +994,7 @@ fun SettingsSheet(
                     Icon(
                         Icons.Rounded.Notifications,
                         contentDescription = null,
-                        tint = if (notifGranted) c.logbookGreen else c.todayGold,
+                        tint = if (notifGranted) c.successGreen else c.flaggedOrange,
                         modifier = Modifier.size(22.dp)
                     )
                     Spacer(Modifier.width(12.dp))
@@ -1042,12 +1042,12 @@ fun SettingsSheet(
                     }
                 }
 
-                ThingsDivider()
+                ReminderDivider()
                 Text("提前提醒", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = c.inkSecondary)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(0 to "准点", 15 to "提前 15m", 30 to "提前 30m", 60 to "提前 1h").forEach { (mins, label) ->
                         val active = state.leadReminderMinutes == mins
-                        ThingsPill(
+                        ReminderPill(
                             text = label,
                             textColor = if (active) c.accentBlue else c.inkSecondary,
                             backgroundColor = if (active) c.accentBlueSoft else c.cardSurface,
@@ -1166,7 +1166,7 @@ fun TagManagerSheet(
     onDeleteTag: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val c = ThingsTheme.colors
+    val c = RemindersTheme.colors
     var label by remember { mutableStateOf("") }
     var hue by remember { mutableStateOf("blue") }
 
@@ -1235,7 +1235,7 @@ fun TagManagerSheet(
             }
 
             if (tags.isNotEmpty()) {
-                ThingsDivider()
+                ReminderDivider()
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     tags.forEach { tag ->
                         Row(

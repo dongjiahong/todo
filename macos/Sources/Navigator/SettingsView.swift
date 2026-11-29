@@ -132,9 +132,9 @@ struct SettingsView: View {
 
     private var notificationDotColor: Color {
         switch store.notificationState {
-        case .authorized: return NavTheme.logbookGreen
+        case .authorized: return NavTheme.successGreen
         case .denied: return NavTheme.danger
-        case .unknown: return NavTheme.todayGold
+        case .unknown: return NavTheme.flaggedOrange
         case .unsupported: return .gray
         }
     }
@@ -149,18 +149,18 @@ struct SettingsView: View {
                     HStack {
                         HStack(spacing: 7) {
                             Image(systemName: "wifi")
-                                .foregroundStyle(store.syncStatus.running ? NavTheme.logbookGreen : .secondary)
+                                .foregroundStyle(store.syncStatus.running ? NavTheme.successGreen : .secondary)
                             Text("WiFi 局域网同步（macOS ⇄ Android）")
                                 .font(.system(size: 13.5, weight: .semibold))
                         }
                         Spacer()
                         Text(store.syncStatus.running ? "UDP + HTTP 运行中" : "未启动")
                             .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(store.syncStatus.running ? NavTheme.logbookGreen : .secondary)
+                            .foregroundStyle(store.syncStatus.running ? NavTheme.successGreen : .secondary)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
                             .background(
-                                (store.syncStatus.running ? NavTheme.logbookGreen : Color.gray).opacity(0.13),
+                                (store.syncStatus.running ? NavTheme.successGreen : Color.gray).opacity(0.13),
                                 in: Capsule()
                             )
                     }
@@ -220,12 +220,12 @@ struct SettingsView: View {
                 }
                 if let ok = resultMsg {
                     HStack(spacing: 7) {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(NavTheme.logbookGreen)
-                        Text(ok).font(.system(size: 12)).foregroundStyle(NavTheme.logbookGreen)
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(NavTheme.successGreen)
+                        Text(ok).font(.system(size: 12)).foregroundStyle(NavTheme.successGreen)
                     }
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(NavTheme.logbookGreen.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+                    .background(NavTheme.successGreen.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
                 }
                 if let err = errorMsg {
                     HStack(spacing: 7) {
@@ -258,7 +258,7 @@ struct SettingsView: View {
                         ForEach(store.syncStatus.pairedPeers) { peer in
                             HStack(spacing: 10) {
                                 Circle()
-                                    .fill(peer.online ? NavTheme.logbookGreen : Color.gray.opacity(0.45))
+                                    .fill(peer.online ? NavTheme.successGreen : Color.gray.opacity(0.45))
                                     .frame(width: 8, height: 8)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(peer.deviceName)
@@ -325,7 +325,7 @@ struct SettingsView: View {
                         ForEach(store.syncStatus.discoveredPeers) { peer in
                             HStack(spacing: 10) {
                                 Circle()
-                                    .fill(NavTheme.logbookGreen)
+                                    .fill(NavTheme.successGreen)
                                     .frame(width: 8, height: 8)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(peer.deviceName)

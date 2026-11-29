@@ -613,9 +613,9 @@ struct ContentView: View {
     @ViewBuilder
     private var scheduledStream: some View {
         let items = store.scheduledTasks
-        let grouped = Dictionary(grouping: items) { DateHelper.upcomingGroupTitle(for: $0.dueAt) }
+        let grouped = Dictionary(grouping: items) { DateHelper.scheduledGroupTitle(for: $0.dueAt) }
         let orderedKeys = items.reduce(into: [String]()) { acc, item in
-            let k = DateHelper.upcomingGroupTitle(for: item.dueAt)
+            let k = DateHelper.scheduledGroupTitle(for: item.dueAt)
             if !acc.contains(k) { acc.append(k) }
         }
         if orderedKeys.isEmpty {
@@ -652,9 +652,9 @@ struct ContentView: View {
     @ViewBuilder
     private var completedStream: some View {
         let items = store.completedTasks
-        let grouped = Dictionary(grouping: items) { DateHelper.logbookGroupTitle(for: $0.completedAt) }
+        let grouped = Dictionary(grouping: items) { DateHelper.completedGroupTitle(for: $0.completedAt) }
         let orderedKeys = items.reduce(into: [String]()) { acc, item in
-            let k = DateHelper.logbookGroupTitle(for: item.completedAt)
+            let k = DateHelper.completedGroupTitle(for: item.completedAt)
             if !acc.contains(k) { acc.append(k) }
         }
         if orderedKeys.isEmpty {

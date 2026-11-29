@@ -66,8 +66,6 @@ data class TaskItem(
             3 -> "!!!"
             else -> ""
         }
-    val checklistDone: Int get() = subtasks.count { it.done }
-    val checklistTotal: Int get() = subtasks.size
 }
 
 data class TaskDisplayRow(
@@ -303,7 +301,7 @@ object DateUtils {
         return "$day $time" to 0
     }
 
-    fun logbookDay(completedAt: Long?): String {
+    fun completedDay(completedAt: Long?): String {
         if (completedAt == null || completedAt <= 0) return "更早"
         val d = Instant.ofEpochMilli(completedAt).atZone(ZoneId.systemDefault()).toLocalDate()
         val today = LocalDate.now()
@@ -314,7 +312,7 @@ object DateUtils {
         }
     }
 
-    fun upcomingGroupLabel(dueAt: String?): String {
+    fun scheduledGroupLabel(dueAt: String?): String {
         val dt = parseDue(dueAt) ?: return "未定日期"
         val d = dt.toLocalDate()
         val today = LocalDate.now()

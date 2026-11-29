@@ -3,14 +3,13 @@ import SwiftUI
 
 enum TaskStatus: String, Codable, CaseIterable, Identifiable {
     case todo
-    case doing
     case done
 
     var id: String { rawValue }
 
     var label: String {
         switch self {
-        case .todo, .doing: return "未完成"
+        case .todo: return "未完成"
         case .done: return "已完成"
         }
     }
@@ -307,9 +306,6 @@ struct TaskItem: Codable, Identifiable, Equatable, Hashable {
     var cleanURL: String { (url ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
     var activeRepeat: RepeatRule { repeatRule ?? .none }
     var attachmentList: [String] { attachments ?? [] }
-
-    var checklistDoneCount: Int { subtasks.filter(\.done).count }
-    var checklistTotalCount: Int { subtasks.count }
 }
 
 struct TagItem: Codable, Identifiable, Equatable, Hashable {
@@ -393,13 +389,6 @@ enum DateHelper {
         return f
     }()
 
-    private static let dayFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "yyyy-MM-dd"
-        f.locale = Locale(identifier: "en_US_POSIX")
-        return f
-    }()
-
     static func parseDue(_ str: String?) -> Date? {
         guard let str, !str.isEmpty else { return nil }
         return dueFormatter.date(from: str)
@@ -470,7 +459,7 @@ enum DateHelper {
         return ("\(dayStr) \(timeStr)", .normal)
     }
 
-    private static let logbookFormatter: DateFormatter = {
+    private static let completedDayFormatter: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "zh_CN")
         f.dateFormat = "M月d日 EEEE"
@@ -481,27 +470,13 @@ enum DateHelper {
         types: NSTextCheckingResult.CheckingType.link.rawValue
     )
 
-    static func logbookGroupTitle(for ms: Int64?) -> String {
+    static func completedGroupTitle(for ms: Int64?) -> String {
         guard let ms, ms > 0 else { return "更早" }
         let date = Date(timeIntervalSince1970: Double(ms) / 1000.0)
         let cal = Calendar.current
         if cal.isDateInToday(date) { return "今天" }
         if cal.isDateInYesterday(date) { return "昨天" }
-        return logbookFormatter.string(from: date)
-    }
-
-    static func extractURLs(from text: String) -> [URL] {
-        guard let detector = linkDetector, !text.isEmpty else { return [] }
-        let range = NSRange(text.startIndex..<text.endIndex, in: text)
-        var seen = Set<String>()
-        var urls: [URL] = []
-        detector.enumerateMatches(in: text, options: [], range: range) { match, _, _ in
-            if let url = match?.url, !seen.contains(url.absoluteString) {
-                seen.insert(url.absoluteString)
-                urls.append(url)
-            }
-        }
-        return urls
+        return completedDayFormatter.string(from: date)
     }
 
     static func attributedNotes(_ text: String) -> AttributedString {
@@ -520,7 +495,7 @@ enum DateHelper {
         return attr
     }
 
-    static func upcomingGroupTitle(for dueAt: String?) -> String {
+    static func scheduledGroupTitle(for dueAt: String?) -> String {
         guard let d = parseDue(dueAt) else { return "未定日期" }
         let cal = Calendar.current
         let now = Date()

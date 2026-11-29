@@ -32,8 +32,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.lele.navigator.model.DateUtils
 import com.lele.navigator.model.TaskListItem
 import com.lele.navigator.ui.*
-import com.lele.navigator.ui.theme.NavigatorThingsTheme
-import com.lele.navigator.ui.theme.ThingsTheme
+import com.lele.navigator.ui.theme.NavigatorTheme
+import com.lele.navigator.ui.theme.RemindersTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -59,7 +59,7 @@ class MainActivity : ComponentActivity() {
                     controller.isAppearanceLightNavigationBars = !dark
                 }
             }
-            NavigatorThingsTheme(darkTheme = dark) {
+            NavigatorTheme(darkTheme = dark) {
                 NavigatorRoot(vm = vm)
             }
         }
@@ -69,7 +69,7 @@ class MainActivity : ComponentActivity() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NavigatorRoot(vm: NavigatorViewModel = viewModel()) {
-    val c = ThingsTheme.colors
+    val c = RemindersTheme.colors
     val context = LocalContext.current
     val state by vm.state.collectAsState()
     val defaultHomeRoute: NavRoute = if (state.defaultHomePage == "all") NavRoute.All else NavRoute.Today
@@ -245,6 +245,7 @@ fun NavigatorRoot(vm: NavigatorViewModel = viewModel()) {
     if (inspectorTask != null) {
         TaskInspectorSheet(
             task = inspectorTask,
+            state = state,
             lists = state.liveLists,
             tags = state.liveTags,
             vm = vm,

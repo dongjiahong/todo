@@ -47,20 +47,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.lele.navigator.ui.theme.ThingsTheme
+import com.lele.navigator.ui.theme.RemindersTheme
 
 /**
  * Apple Reminders circular checkbox (empty ring when unchecked, inner filled dot + colored ring when checked).
  */
 @Composable
-fun ThingsCheckbox(
+fun ReminderCheckbox(
     checked: Boolean,
     onCheckedChange: () -> Unit,
     modifier: Modifier = Modifier,
     tint: Color? = null,
     size: Dp = 19.dp
 ) {
-    val c = ThingsTheme.colors
+    val c = RemindersTheme.colors
     val activeTint = tint ?: c.accentBlue
     val haptic = LocalHapticFeedback.current
 
@@ -110,7 +110,7 @@ fun ThingsCheckbox(
 }
 
 /**
- * Tiny circular progress pie/ring for subtask checklist progress.
+ * Tiny circular progress pie/ring for tree subtask progress.
  */
 @Composable
 fun MiniProgressRing(
@@ -118,10 +118,10 @@ fun MiniProgressRing(
     total: Int,
     modifier: Modifier = Modifier
 ) {
-    val c = ThingsTheme.colors
+    val c = RemindersTheme.colors
     val fraction = if (total > 0) (done.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
     val trackColor = c.checkboxBorder.copy(alpha = 0.6f)
-    val fillColor = if (done == total && total > 0) c.logbookGreen else c.accentBlue
+    val fillColor = if (done == total && total > 0) c.successGreen else c.accentBlue
 
     Canvas(modifier = modifier.size(11.dp)) {
         val stroke = 1.5.dp.toPx()
@@ -145,7 +145,7 @@ fun MiniProgressRing(
  * Compact pill badge used across task rows, inspector sheets, and capture sheets.
  */
 @Composable
-fun ThingsPill(
+fun ReminderPill(
     text: String,
     textColor: Color,
     backgroundColor: Color,
@@ -196,11 +196,11 @@ fun ThingsPill(
  * Hairline inset divider matching Apple Reminders rhythm.
  */
 @Composable
-fun ThingsDivider(
+fun ReminderDivider(
     insetStart: Dp = 0.dp,
     modifier: Modifier = Modifier
 ) {
-    val c = ThingsTheme.colors
+    val c = RemindersTheme.colors
     Box(
         modifier = modifier
             .fillMaxWidth()

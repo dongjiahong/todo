@@ -1,7 +1,6 @@
 package com.lele.navigator.ui
 
 sealed class NavRoute {
-    data object Overview : NavRoute()
     data object Today : NavRoute()
     data object Scheduled : NavRoute()
     data object All : NavRoute()

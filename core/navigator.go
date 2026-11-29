@@ -128,15 +128,6 @@ func (e *Engine) CompleteTask(taskID string, done bool) (string, error) {
 
 	if done && target.RepeatRule != model.RepeatNone && target.DueAt != "" {
 		nextDue := model.AdvanceDue(target.DueAt, target.RepeatRule)
-		nextSubtasks := make([]model.Subtask, len(target.Subtasks))
-		for i, st := range target.Subtasks {
-			nextSubtasks[i] = model.Subtask{
-				ID:    newID("s"),
-				Title: st.Title,
-				Done:  false,
-				Order: i,
-			}
-		}
 		next := model.Task{
 			ID:         newID("t"),
 			Title:      target.Title,
@@ -146,7 +137,6 @@ func (e *Engine) CompleteTask(taskID string, done bool) (string, error) {
 			Flagged:    target.Flagged,
 			Priority:   target.Priority,
 			URL:        target.URL,
-			Subtasks:   nextSubtasks,
 			TagIDs:     append([]string(nil), target.TagIDs...),
 			DueAt:      nextDue,
 			RepeatRule: target.RepeatRule,
@@ -157,7 +147,7 @@ func (e *Engine) CompleteTask(taskID string, done bool) (string, error) {
 		next.Normalize()
 		toSave = append(toSave, next)
 
-		// Also clone tree subtasks (parentId == target.ID) for the next repeating occurrence.
+		// Clone tree subtasks (parentId == target.ID) for the next repeating occurrence.
 		if state, loadErr := e.store.LoadAll(); loadErr == nil {
 			for _, child := range state.Tasks {
 				if child.Deleted || child.ParentID != target.ID {
@@ -173,7 +163,6 @@ func (e *Engine) CompleteTask(taskID string, done bool) (string, error) {
 					Flagged:    child.Flagged,
 					Priority:   child.Priority,
 					URL:        child.URL,
-					Subtasks:   []model.Subtask{},
 					TagIDs:     append([]string(nil), child.TagIDs...),
 					DueAt:      "",
 					RepeatRule: model.RepeatNone,
@@ -466,13 +455,6 @@ func (e *Engine) ExportMarkdown() (string, error) {
 		if strings.TrimSpace(t.URL) != "" {
 			b.WriteString(fmt.Sprintf("%s  - %s\n", indent, strings.TrimSpace(t.URL)))
 		}
-		for _, st := range t.Subtasks {
-			sm := "[ ]"
-			if st.Done {
-				sm = "[x]"
-			}
-			b.WriteString(fmt.Sprintf("%s  - %s %s\n", indent, sm, st.Title))
-		}
 		if strings.TrimSpace(t.Notes) != "" {
 			for _, line := range strings.Split(strings.TrimSpace(t.Notes), "\n") {
 				b.WriteString(indent + "  > " + line + "\n")
@@ -596,6 +578,48 @@ func (e *Engine) ensureDefaultListsAndMigrate() {
 			migratedTasks = append(migratedTasks, t)
 		}
 		_ = e.store.SetMeta("migrated_reminders_v1", "1")
+	}
+
+	// One-time migration: convert legacy nested subtasks[] into first-class parentId tree child tasks.
+	if e.store.GetMeta("migrated_subtasks_to_tree_v1") != "1" {
+		for _, t := range state.Tasks {
+			if t.Deleted || len(t.Subtasks) == 0 {
+				continue
+			}
+			for i, st := range t.Subtasks {
+				title := strings.TrimSpace(st.Title)
+				if title == "" {
+					continue
+				}
+				status := model.StatusTodo
+				var completedAt int64
+				if st.Done {
+					status = model.StatusDone
+					completedAt = now
+				}
+				child := model.Task{
+					ID:          newID("t"),
+					Title:       title,
+					Status:      status,
+					ListID:      t.ListID,
+					ParentID:    t.ID,
+					Rank:        t.Rank + float64(i+1)*10,
+					CompletedAt: completedAt,
+					CreatedAt:   now,
+					UpdatedAt:   now,
+				}
+				child.Normalize()
+				migratedTasks = append(migratedTasks, child)
+			}
+			t.Subtasks = nil
+			t.UpdatedAt = now
+			if t.Stamps == nil {
+				t.Stamps = map[string]int64{}
+			}
+			t.Stamps["subtasks"] = now
+			migratedTasks = append(migratedTasks, t)
+		}
+		_ = e.store.SetMeta("migrated_subtasks_to_tree_v1", "1")
 	}
 
 	if len(migratedTasks) > 0 || len(seedTags) > 0 || len(seedLists) > 0 {

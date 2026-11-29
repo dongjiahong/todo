@@ -27,9 +27,9 @@ import androidx.compose.ui.unit.sp
 import com.lele.navigator.model.DateUtils
 import com.lele.navigator.model.ListStyle
 import com.lele.navigator.model.TaskListItem
-import com.lele.navigator.ui.components.ThingsCheckbox
-import com.lele.navigator.ui.components.ThingsDivider
-import com.lele.navigator.ui.theme.ThingsTheme
+import com.lele.navigator.ui.components.ReminderCheckbox
+import com.lele.navigator.ui.components.ReminderDivider
+import com.lele.navigator.ui.theme.RemindersTheme
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
@@ -47,7 +47,7 @@ fun OverviewScreen(
     onOpenSettings: () -> Unit,
     onOpenTagManager: () -> Unit
 ) {
-    val c = ThingsTheme.colors
+    val c = RemindersTheme.colors
     val searching = quickQuery.isNotBlank()
 
     Column(
@@ -65,11 +65,11 @@ fun OverviewScreen(
             sync.pairedPeers.isNotEmpty() && sync.syncedAt > 0L -> {
                 val timeStr = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
                     .format(java.util.Date(sync.syncedAt))
-                (if (onlinePaired > 0) c.logbookGreen else c.logbookGreen.copy(alpha = 0.7f)) to "已同步 · $timeStr"
+                (if (onlinePaired > 0) c.successGreen else c.successGreen.copy(alpha = 0.7f)) to "已同步 · $timeStr"
             }
-            onlinePaired > 0 -> c.logbookGreen to "$onlinePaired 台在线"
+            onlinePaired > 0 -> c.successGreen to "$onlinePaired 台在线"
             sync.pairedPeers.isNotEmpty() -> c.inkTertiary to "已配对 · 离线"
-            sync.discoveredPeers.isNotEmpty() -> c.todayGold to "发现 ${sync.discoveredPeers.size} 台设备"
+            sync.discoveredPeers.isNotEmpty() -> c.flaggedOrange to "发现 ${sync.discoveredPeers.size} 台设备"
             else -> (if (sync.running) c.accentBlue else c.inkTertiary) to "未配对"
         }
 
@@ -202,7 +202,7 @@ fun OverviewScreen(
                                         .clickable { onOpenInspector(task.id) }
                                         .padding(horizontal = 6.dp, vertical = 6.dp)
                                 ) {
-                                    ThingsCheckbox(
+                                    ReminderCheckbox(
                                         checked = task.isDone,
                                         tint = tint,
                                         onCheckedChange = { vm.toggleComplete(task.id) }
@@ -220,14 +220,14 @@ fun OverviewScreen(
                                     Icon(
                                         imageVector = Icons.Rounded.Info,
                                         contentDescription = "详情",
-                                        tint = c.todayGold,
+                                        tint = c.flaggedOrange,
                                         modifier = Modifier
                                             .padding(end = 6.dp)
                                             .size(18.dp)
                                     )
                                 }
                                 if (idx < results.lastIndex) {
-                                    ThingsDivider(insetStart = 38.dp)
+                                    ReminderDivider(insetStart = 38.dp)
                                 }
                             }
                         }
@@ -253,7 +253,7 @@ fun OverviewScreen(
                             SmartGridCard(
                                 title = "计划",
                                 count = state.scheduledTasks.size,
-                                tint = c.upcomingCoral,
+                                tint = c.scheduledRed,
                                 icon = Icons.Rounded.DateRange,
                                 modifier = Modifier.weight(1f),
                                 onClick = { onNavigate(NavRoute.Scheduled) }
@@ -275,7 +275,7 @@ fun OverviewScreen(
                             SmartGridCard(
                                 title = "旗标",
                                 count = state.flaggedTasks.size,
-                                tint = c.todayGold,
+                                tint = c.flaggedOrange,
                                 icon = Icons.Rounded.Flag,
                                 modifier = Modifier.weight(1f),
                                 onClick = { onNavigate(NavRoute.Flagged) }
@@ -369,7 +369,7 @@ fun OverviewScreen(
                                     )
                                 }
                                 if (idx < state.liveLists.lastIndex) {
-                                    ThingsDivider(insetStart = 47.dp)
+                                    ReminderDivider(insetStart = 47.dp)
                                 }
                             }
                         }
@@ -424,7 +424,7 @@ fun OverviewScreen(
         }
 
         // Compact Bottom Bar
-        ThingsDivider()
+        ReminderDivider()
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
@@ -480,7 +480,7 @@ private fun SmartGridCard(
     badgeText: String? = null,
     onClick: () -> Unit
 ) {
-    val c = ThingsTheme.colors
+    val c = RemindersTheme.colors
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
@@ -540,7 +540,7 @@ private fun HubTagChip(
     title: String,
     onClick: () -> Unit
 ) {
-    val c = ThingsTheme.colors
+    val c = RemindersTheme.colors
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(8.dp))

@@ -15,7 +15,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 @Immutable
-data class ThingsColors(
+data class RemindersColors(
     val isDark: Boolean,
     val listBackground: Color,
     val hubBackground: Color,
@@ -29,20 +29,19 @@ data class ThingsColors(
     val checkboxBorder: Color,
     val accentBlue: Color,
     val accentBlueSoft: Color,
-    val todayGold: Color,
-    val todayGoldSoft: Color,
-    val inboxBlue: Color,
-    val upcomingCoral: Color,
-    val upcomingCoralSoft: Color,
-    val logbookGreen: Color,
-    val logbookGreenSoft: Color,
+    val flaggedOrange: Color,
+    val flaggedOrangeSoft: Color,
+    val scheduledRed: Color,
+    val scheduledRedSoft: Color,
+    val successGreen: Color,
+    val successGreenSoft: Color,
     val allDark: Color,
     val completedGray: Color,
     val danger: Color,
     val dangerSoft: Color
 )
 
-private val LightThingsColors = ThingsColors(
+private val LightRemindersColors = RemindersColors(
     isDark = false,
     listBackground = Color(0xFFFFFFFF),
     hubBackground = Color(0xFFF2F2F7),
@@ -56,20 +55,19 @@ private val LightThingsColors = ThingsColors(
     checkboxBorder = Color(0xFFC7C7CC),
     accentBlue = Color(0xFF007AFF),
     accentBlueSoft = Color(0xFFE5F1FF),
-    todayGold = Color(0xFFFF9500),
-    todayGoldSoft = Color(0xFFFFF3E0),
-    inboxBlue = Color(0xFF007AFF),
-    upcomingCoral = Color(0xFFFF3B30),
-    upcomingCoralSoft = Color(0xFFFFEBEA),
-    logbookGreen = Color(0xFF34C759),
-    logbookGreenSoft = Color(0xFFE8F9ED),
+    flaggedOrange = Color(0xFFFF9500),
+    flaggedOrangeSoft = Color(0xFFFFF3E0),
+    scheduledRed = Color(0xFFFF3B30),
+    scheduledRedSoft = Color(0xFFFFEBEA),
+    successGreen = Color(0xFF34C759),
+    successGreenSoft = Color(0xFFE8F9ED),
     allDark = Color(0xFF3A3A3C),
     completedGray = Color(0xFF636366),
     danger = Color(0xFFFF3B30),
     dangerSoft = Color(0xFFFFEBEA)
 )
 
-private val DarkThingsColors = ThingsColors(
+private val DarkRemindersColors = RemindersColors(
     isDark = true,
     listBackground = Color(0xFF000000),
     hubBackground = Color(0xFF000000),
@@ -83,27 +81,26 @@ private val DarkThingsColors = ThingsColors(
     checkboxBorder = Color(0xFF545458),
     accentBlue = Color(0xFF0A84FF),
     accentBlueSoft = Color(0xFF162A42),
-    todayGold = Color(0xFFFF9F0A),
-    todayGoldSoft = Color(0xFF362812),
-    inboxBlue = Color(0xFF0A84FF),
-    upcomingCoral = Color(0xFFFF453A),
-    upcomingCoralSoft = Color(0xFF3A1A1A),
-    logbookGreen = Color(0xFF30D158),
-    logbookGreenSoft = Color(0xFF15331E),
+    flaggedOrange = Color(0xFFFF9F0A),
+    flaggedOrangeSoft = Color(0xFF362812),
+    scheduledRed = Color(0xFFFF453A),
+    scheduledRedSoft = Color(0xFF3A1A1A),
+    successGreen = Color(0xFF30D158),
+    successGreenSoft = Color(0xFF15331E),
     allDark = Color(0xFF636366),
     completedGray = Color(0xFF8E8E93),
     danger = Color(0xFFFF453A),
     dangerSoft = Color(0xFF3A1A1A)
 )
 
-val LocalThingsColors = staticCompositionLocalOf { LightThingsColors }
+val LocalRemindersColors = staticCompositionLocalOf { LightRemindersColors }
 
-object ThingsTheme {
-    val colors: ThingsColors
-        @Composable get() = LocalThingsColors.current
+object RemindersTheme {
+    val colors: RemindersColors
+        @Composable get() = LocalRemindersColors.current
 }
 
-private val ThingsTypography = Typography(
+private val RemindersTypography = Typography(
     headlineLarge = TextStyle(
         fontSize = 30.sp,
         lineHeight = 36.sp,
@@ -166,47 +163,47 @@ private val ThingsTypography = Typography(
 )
 
 @Composable
-fun NavigatorThingsTheme(
+fun NavigatorTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit
 ) {
-    val thingsColors = if (darkTheme) DarkThingsColors else LightThingsColors
+    val colors = if (darkTheme) DarkRemindersColors else LightRemindersColors
     val m3Scheme = if (darkTheme) {
         darkColorScheme(
-            primary = thingsColors.accentBlue,
+            primary = colors.accentBlue,
             onPrimary = Color.White,
-            secondary = thingsColors.logbookGreen,
-            background = thingsColors.listBackground,
-            onBackground = thingsColors.inkPrimary,
-            surface = thingsColors.cardSurface,
-            onSurface = thingsColors.inkPrimary,
-            surfaceVariant = thingsColors.elevatedSurface,
-            onSurfaceVariant = thingsColors.inkSecondary,
-            outline = thingsColors.divider,
-            error = thingsColors.danger,
+            secondary = colors.successGreen,
+            background = colors.listBackground,
+            onBackground = colors.inkPrimary,
+            surface = colors.cardSurface,
+            onSurface = colors.inkPrimary,
+            surfaceVariant = colors.elevatedSurface,
+            onSurfaceVariant = colors.inkSecondary,
+            outline = colors.divider,
+            error = colors.danger,
             onError = Color.White
         )
     } else {
         lightColorScheme(
-            primary = thingsColors.accentBlue,
+            primary = colors.accentBlue,
             onPrimary = Color.White,
-            secondary = thingsColors.logbookGreen,
-            background = thingsColors.listBackground,
-            onBackground = thingsColors.inkPrimary,
-            surface = thingsColors.cardSurface,
-            onSurface = thingsColors.inkPrimary,
-            surfaceVariant = thingsColors.elevatedSurface,
-            onSurfaceVariant = thingsColors.inkSecondary,
-            outline = thingsColors.divider,
-            error = thingsColors.danger,
+            secondary = colors.successGreen,
+            background = colors.listBackground,
+            onBackground = colors.inkPrimary,
+            surface = colors.cardSurface,
+            onSurface = colors.inkPrimary,
+            surfaceVariant = colors.elevatedSurface,
+            onSurfaceVariant = colors.inkSecondary,
+            outline = colors.divider,
+            error = colors.danger,
             onError = Color.White
         )
     }
 
-    CompositionLocalProvider(LocalThingsColors provides thingsColors) {
+    CompositionLocalProvider(LocalRemindersColors provides colors) {
         MaterialTheme(
             colorScheme = m3Scheme,
-            typography = ThingsTypography,
+            typography = RemindersTypography,
             content = content
         )
     }

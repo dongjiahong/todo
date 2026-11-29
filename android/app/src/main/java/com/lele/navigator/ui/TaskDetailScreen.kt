@@ -45,10 +45,10 @@ import com.lele.navigator.model.TagColors
 import com.lele.navigator.model.TagItem
 import com.lele.navigator.model.TaskItem
 import com.lele.navigator.model.TaskListItem
-import com.lele.navigator.ui.components.ThingsCheckbox
-import com.lele.navigator.ui.components.ThingsDivider
-import com.lele.navigator.ui.components.ThingsPill
-import com.lele.navigator.ui.theme.ThingsTheme
+import com.lele.navigator.ui.components.ReminderCheckbox
+import com.lele.navigator.ui.components.ReminderDivider
+import com.lele.navigator.ui.components.ReminderPill
+import com.lele.navigator.ui.theme.RemindersTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -60,12 +60,13 @@ import java.io.File
 @Composable
 fun TaskInspectorSheet(
     task: TaskItem,
+    state: NavigatorUiState,
     lists: List<TaskListItem>,
     tags: List<TagItem>,
     vm: NavigatorViewModel,
     onDismiss: () -> Unit
 ) {
-    val c = ThingsTheme.colors
+    val c = RemindersTheme.colors
     val context = LocalContext.current
     var title by remember(task.id) { mutableStateOf(task.title) }
     var notes by remember(task.id) { mutableStateOf(task.notes) }
@@ -145,7 +146,7 @@ fun TaskInspectorSheet(
                         inner()
                     }
                 )
-                ThingsDivider()
+                ReminderDivider()
                 BasicTextField(
                     value = notes,
                     onValueChange = { valNext ->
@@ -164,7 +165,7 @@ fun TaskInspectorSheet(
                         inner()
                     }
                 )
-                ThingsDivider()
+                ReminderDivider()
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     BasicTextField(
                         value = urlText,
@@ -212,7 +213,7 @@ fun TaskInspectorSheet(
                         .clickable { showDueSheet = true }
                         .padding(horizontal = 14.dp, vertical = 12.dp)
                 ) {
-                    IconBox(Icons.Rounded.CalendarToday, c.upcomingCoral)
+                    IconBox(Icons.Rounded.CalendarToday, c.scheduledRed)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text("日期与时间", fontSize = 15.sp, color = c.inkPrimary)
@@ -228,7 +229,7 @@ fun TaskInspectorSheet(
                     Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = c.inkTertiary)
                 }
 
-                ThingsDivider(insetStart = 54.dp)
+                ReminderDivider(insetStart = 54.dp)
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -236,7 +237,7 @@ fun TaskInspectorSheet(
                         .fillMaxWidth()
                         .padding(horizontal = 14.dp, vertical = 8.dp)
                 ) {
-                    IconBox(Icons.Rounded.Flag, c.todayGold)
+                    IconBox(Icons.Rounded.Flag, c.flaggedOrange)
                     Spacer(Modifier.width(12.dp))
                     Text("旗标", fontSize = 15.sp, color = c.inkPrimary, modifier = Modifier.weight(1f))
                     Switch(
@@ -278,7 +279,7 @@ fun TaskInspectorSheet(
                     }
                 }
 
-                ThingsDivider()
+                ReminderDivider()
 
                 Text("列表", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.inkSecondary)
                 FlowRow(
@@ -288,7 +289,7 @@ fun TaskInspectorSheet(
                     lists.forEach { list ->
                         val active = task.effectiveListId == list.id
                         val lColor = ListStyle.colorFor(list.color)
-                        ThingsPill(
+                        ReminderPill(
                             text = list.name,
                             textColor = if (active) Color.White else c.inkPrimary,
                             backgroundColor = if (active) lColor else c.subtleFill,
@@ -317,7 +318,7 @@ fun TaskInspectorSheet(
                         tags.forEach { tag ->
                             val on = task.tagIds.contains(tag.id)
                             val col = TagColors.colorFor(tag.hue)
-                            ThingsPill(
+                            ReminderPill(
                                 text = "#${tag.label}",
                                 textColor = if (on) Color.White else col,
                                 backgroundColor = if (on) col else col.copy(alpha = 0.14f),
@@ -333,78 +334,97 @@ fun TaskInspectorSheet(
                 }
             }
 
-            // Card 5: Subtasks
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(c.cardSurface)
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("子任务", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.inkSecondary)
-                    if (task.checklistTotal > 0) {
-                        Spacer(Modifier.width(6.dp))
-                        Text("${task.checklistDone}/${task.checklistTotal}", fontSize = 12.sp, color = c.inkTertiary)
-                    }
-                }
-
-                task.subtasks.forEach { st ->
+            // Card 5: Tree Subtasks (parentId)
+            val childTasks = remember(state.tasks, task.id) {
+                state.liveTasks.filter { it.effectiveParentId == task.id }.sortedBy { it.rank }
+            }
+            if (task.effectiveParentId == null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(c.cardSurface)
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        ThingsCheckbox(
-                            checked = st.done,
-                            size = 18.dp,
-                            onCheckedChange = { vm.toggleSubtask(task.id, st.id) }
-                        )
-                        Text(
-                            text = st.title,
-                            fontSize = 14.5.sp,
-                            color = if (st.done) c.inkSecondary else c.inkPrimary,
-                            textDecoration = if (st.done) TextDecoration.LineThrough else TextDecoration.None,
-                            modifier = Modifier.weight(1f)
-                        )
-                        IconButton(
-                            onClick = { vm.deleteSubtask(task.id, st.id) },
-                            modifier = Modifier.size(28.dp)
-                        ) {
-                            Icon(Icons.Rounded.Close, contentDescription = "删除子任务", tint = c.inkTertiary, modifier = Modifier.size(16.dp))
+                        Text("子任务", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.inkSecondary)
+                        if (childTasks.isNotEmpty()) {
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                "${childTasks.count { it.isDone }}/${childTasks.size}",
+                                fontSize = 12.sp,
+                                color = c.inkTertiary
+                            )
                         }
                     }
-                }
 
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, tint = c.accentBlue, modifier = Modifier.size(18.dp))
-                    BasicTextField(
-                        value = newSubtask,
-                        onValueChange = { newSubtask = it },
-                        singleLine = true,
-                        textStyle = TextStyle(color = c.inkPrimary, fontSize = 14.5.sp),
-                        cursorBrush = SolidColor(c.accentBlue),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = {
-                            if (newSubtask.isNotBlank()) {
-                                vm.addSubtask(task.id, newSubtask)
-                                newSubtask = ""
+                    childTasks.forEach { child ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            ReminderCheckbox(
+                                checked = child.isDone,
+                                size = 18.dp,
+                                onCheckedChange = { vm.toggleComplete(child.id) }
+                            )
+                            Text(
+                                text = child.title.ifBlank { "未命名子任务" },
+                                fontSize = 14.5.sp,
+                                color = if (child.isDone) c.inkSecondary else c.inkPrimary,
+                                textDecoration = if (child.isDone) TextDecoration.LineThrough else TextDecoration.None,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = { vm.deleteTask(child.id) },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(Icons.Rounded.Close, contentDescription = "删除子任务", tint = c.inkTertiary, modifier = Modifier.size(16.dp))
                             }
-                        }),
-                        modifier = Modifier.weight(1f),
-                        decorationBox = { inner ->
-                            if (newSubtask.isEmpty()) Text("添加子任务…", color = c.inkTertiary, fontSize = 14.5.sp)
-                            inner()
                         }
-                    )
-                    if (newSubtask.isNotBlank()) {
-                        Text(
-                            text = "添加",
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = c.accentBlue,
-                            modifier = Modifier.clickable {
-                                vm.addSubtask(task.id, newSubtask)
-                                newSubtask = ""
+                    }
+
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, tint = c.accentBlue, modifier = Modifier.size(18.dp))
+                        BasicTextField(
+                            value = newSubtask,
+                            onValueChange = { newSubtask = it },
+                            singleLine = true,
+                            textStyle = TextStyle(color = c.inkPrimary, fontSize = 14.5.sp),
+                            cursorBrush = SolidColor(c.accentBlue),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = {
+                                if (newSubtask.isNotBlank()) {
+                                    vm.createInlineTask(
+                                        listId = task.effectiveListId,
+                                        parentId = task.id,
+                                        title = newSubtask,
+                                        focusInline = false
+                                    )
+                                    newSubtask = ""
+                                }
+                            }),
+                            modifier = Modifier.weight(1f),
+                            decorationBox = { inner ->
+                                if (newSubtask.isEmpty()) Text("添加子任务…", color = c.inkTertiary, fontSize = 14.5.sp)
+                                inner()
                             }
                         )
+                        if (newSubtask.isNotBlank()) {
+                            Text(
+                                text = "添加",
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = c.accentBlue,
+                                modifier = Modifier.clickable {
+                                    vm.createInlineTask(
+                                        listId = task.effectiveListId,
+                                        parentId = task.id,
+                                        title = newSubtask,
+                                        focusInline = false
+                                    )
+                                    newSubtask = ""
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -533,6 +553,7 @@ private fun IconBox(icon: androidx.compose.ui.graphics.vector.ImageVector, bg: C
 
 private fun repeatLabel(rule: String?): String = when (rule) {
     "daily" -> " · 每天"
+    "weekdays" -> " · 工作日"
     "weekly" -> " · 每周"
     "monthly" -> " · 每月"
     "yearly" -> " · 每年"
