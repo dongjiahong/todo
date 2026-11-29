@@ -13,8 +13,8 @@ android {
         applicationId = "com.lele.navigator"
         minSdk = 28
         targetSdk = 35
-        versionCode = 32
-        versionName = "0.3.2"
+        versionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 41
+        versionName = (project.findProperty("appVersionName") as String?) ?: "0.4.1"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

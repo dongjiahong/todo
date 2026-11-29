@@ -6,8 +6,8 @@ GO ?= /usr/local/go/bin/go
 GOPATH_BIN := $(shell $(GO) env GOPATH)/bin
 GOMOBILE ?= $(shell command -v gomobile 2>/dev/null || echo "$(GOPATH_BIN)/gomobile")
 APP_NAME := TODO
-VERSION ?= 0.3.2
-BUILD_NUM ?= 32
+VERSION ?= 0.4.1
+BUILD_NUM ?= $(shell echo $(VERSION) | awk -F. '{printf "%d", $$1*100 + $$2*10 + $$3}')
 
 MAC_LIB_DIR := macos/Lib
 ANDROID_LIBS_DIR := android/app/libs
@@ -29,24 +29,16 @@ help: ## 显示所有可用命令与说明
 	@printf "\n示例：\n  make version\n  make macos-app\n  make android-release\n  make release v=0.2.0\n\n"
 
 version: ## 检查项目各端版本号与一致性
-	@ANDROID_VER=$$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' android/app/build.gradle.kts | head -n 1); \
-	ANDROID_CODE=$$(sed -n 's/.*versionCode = \([0-9]*\).*/\1/p' android/app/build.gradle.kts | head -n 1); \
-	MAC_UI_VER=$$(sed -n 's/.*LabeledContent("版本", value: "\([^ "]*\).*/\1/p' macos/Sources/Navigator/SettingsView.swift | head -n 1); \
+	@ANDROID_VER=$$(sed -n 's/.*versionName = .*"\([0-9][^"]*\)".*/\1/p' android/app/build.gradle.kts | head -n 1); \
+	ANDROID_CODE=$$(sed -n 's/.*versionCode = .*?: \([0-9]*\).*/\1/p' android/app/build.gradle.kts | head -n 1); \
 	MAC_APP_VER=$$(if [ -f build/$(APP_NAME).app/Contents/Info.plist ]; then /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" build/$(APP_NAME).app/Contents/Info.plist 2>/dev/null; else echo "未构建"; fi); \
 	GIT_TAG=$$(git describe --tags --abbrev=0 2>/dev/null || echo "无"); \
 	GIT_SHA=$$(git rev-parse --short HEAD 2>/dev/null || echo "unknown"); \
 	printf "\n\033[1m$(APP_NAME) 版本检查\033[0m\n"; \
 	printf "  %-24s %s (build %s)\n" "Makefile:" "$(VERSION)" "$(BUILD_NUM)"; \
-	printf "  %-24s %s (code %s)\n" "Android (gradle):" "$${ANDROID_VER:-未知}" "$${ANDROID_CODE:-?}"; \
-	printf "  %-24s %s\n" "macOS (SettingsView):" "$${MAC_UI_VER:-未知}"; \
+	printf "  %-24s %s (code %s)\n" "Android (gradle 默认):" "$${ANDROID_VER:-未知}" "$${ANDROID_CODE:-?}"; \
 	printf "  %-24s %s\n" "macOS App (Info.plist):" "$$MAC_APP_VER"; \
-	printf "  %-24s %s (%s)\n\n" "Git Tag / Commit:" "$$GIT_TAG" "$$GIT_SHA"; \
-	if [ "$(VERSION)" = "$$ANDROID_VER" ] && [ "$(VERSION)" = "$$MAC_UI_VER" ] && [ "$(BUILD_NUM)" = "$$ANDROID_CODE" ]; then \
-		printf "\033[32m✓ 各端版本号一致 ($(VERSION), build $(BUILD_NUM))\033[0m\n\n"; \
-	else \
-		printf "\033[31m✗ 检测到版本号或 build 号不一致，请检查同步\033[0m\n\n"; \
-		exit 1; \
-	fi
+	printf "  %-24s %s (%s)\n\n" "Git Tag / Commit:" "$$GIT_TAG" "$$GIT_SHA"
 
 core: core-macos core-android ## 同时编译 macOS 静态库与 Android AAR
 
@@ -87,11 +79,11 @@ run-macos: macos-app ## 编译并启动 macOS Navigator.app
 	open build/$(APP_NAME).app
 
 android-debug: core-android ## 编译 Android Debug APK（可直接 adb 安装调试）
-	cd android && $(GRADLE) assembleDebug
+	cd android && $(GRADLE) assembleDebug -PappVersionName=$(VERSION) -PappVersionCode=$(BUILD_NUM)
 	@echo "Built android/app/build/outputs/apk/debug/app-debug.apk"
 
 android-release: core-android ## 编译 Android Release APK
-	cd android && $(GRADLE) assembleRelease
+	cd android && $(GRADLE) assembleRelease -PappVersionName=$(VERSION) -PappVersionCode=$(BUILD_NUM)
 	@echo "Built android/app/build/outputs/apk/release/app-release.apk"
 
 android: android-release ## 编译 Android Release APK（android-release 别名）
@@ -103,7 +95,7 @@ release: ## 打包双端发版产物并自动打 Tag 上传 GitHub Release（用
 	@if [ -z "$(v)" ]; then echo "Usage: make release v=0.2.0"; exit 1; fi
 	@command -v gh >/dev/null 2>&1 || { echo "Error: 未安装 gh CLI，请先执行 brew install gh && gh auth login"; exit 1; }
 	$(MAKE) macos-app VERSION=$(v)
-	$(MAKE) android-release
+	$(MAKE) android-release VERSION=$(v)
 	mkdir -p build/release
 	rm -rf build/dmg-staging
 	mkdir -p build/dmg-staging
@@ -116,10 +108,27 @@ release: ## 打包双端发版产物并自动打 Tag 上传 GitHub Release（用
 	@echo "Release 产物已就绪：build/release/"
 	@ls -lh build/release/
 	@echo ""
-	@echo "正在推送 Tag v$(v) 并上传至 GitHub Release..."
-	@if ! git rev-parse "v$(v)" >/dev/null 2>&1; then git tag "v$(v)"; fi
-	git push origin "v$(v)"
-	@if gh release view "v$(v)" >/dev/null 2>&1; then \
+	@echo "正在生成更新日志、推送 Tag v$(v) 并上传至 GitHub Release..."
+	@PREV_TAG=$$(git tag --sort=-v:refname | grep -v "^v$(v)$$" | head -n 1); \
+	NOTES_FILE="build/release/notes-v$(v).md"; \
+	if [ -n "$$PREV_TAG" ]; then \
+		LOG=$$(git log "$$PREV_TAG..HEAD" --no-merges --pretty=format:"- %s (\`%h\`)"); \
+	else \
+		LOG=$$(git log -n 20 --no-merges --pretty=format:"- %s (\`%h\`)"); \
+	fi; \
+	if [ -z "$$LOG" ]; then \
+		LOG=$$(git log -n 1 --pretty=format:"- %s (\`%h\`)"); \
+	fi; \
+	{ \
+		echo "## 更新日志"; \
+		echo ""; \
+		if [ -n "$$PREV_TAG" ]; then echo "变更范围：\`$$PREV_TAG\` → \`v$(v)\`"; echo ""; fi; \
+		printf "%s\n" "$$LOG"; \
+	} > "$$NOTES_FILE"; \
+	if ! git rev-parse "v$(v)" >/dev/null 2>&1; then git tag "v$(v)"; fi; \
+	git push origin "v$(v)"; \
+	if gh release view "v$(v)" >/dev/null 2>&1; then \
+		gh release edit "v$(v)" --title "$(APP_NAME) v$(v)" --notes-file "$$NOTES_FILE"; \
 		gh release upload "v$(v)" \
 			"build/release/$(APP_NAME)-$(v)-macos-arm64.dmg" \
 			"build/release/$(APP_NAME)-$(v)-android-arm64.apk" \
@@ -129,7 +138,7 @@ release: ## 打包双端发版产物并自动打 Tag 上传 GitHub Release（用
 			"build/release/$(APP_NAME)-$(v)-macos-arm64.dmg" \
 			"build/release/$(APP_NAME)-$(v)-android-arm64.apk" \
 			--title "$(APP_NAME) v$(v)" \
-			--generate-notes; \
+			--notes-file "$$NOTES_FILE"; \
 	fi
 	@echo "✓ GitHub Release $(APP_NAME) v$(v) 发布完成"
 

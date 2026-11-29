@@ -39,11 +39,15 @@ final class CoreBridge {
 
     func loadBoard() -> BoardState {
         let raw = takeString(NavLoadJSON())
-        guard let data = raw.data(using: .utf8),
-              let state = try? decoder.decode(BoardState.self, from: data) else {
+        guard let data = raw.data(using: .utf8) else {
             return BoardState(tasks: [], tags: [], lists: [], seeded: false)
         }
-        return state
+        do {
+            return try decoder.decode(BoardState.self, from: data)
+        } catch {
+            NSLog("[CoreBridge] loadBoard decode failed: \(error)")
+            return BoardState(tasks: [], tags: [], lists: [], seeded: false)
+        }
     }
 
     @discardableResult

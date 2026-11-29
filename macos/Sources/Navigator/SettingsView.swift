@@ -124,10 +124,14 @@ struct SettingsView: View {
 
             Section("关于") {
                 LabeledContent("应用名称", value: "TODO")
-                LabeledContent("版本", value: "0.3.2 (Native SwiftUI + Go Core)")
+                LabeledContent("版本", value: "\(appVersionText) (Native SwiftUI + Go Core)")
             }
         }
         .formStyle(.grouped)
+    }
+
+    private var appVersionText: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
     }
 
     private var notificationDotColor: Color {

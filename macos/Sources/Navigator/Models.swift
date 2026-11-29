@@ -13,6 +13,11 @@ enum TaskStatus: String, Codable, CaseIterable, Identifiable {
         case .done: return "已完成"
         }
     }
+
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = (raw == "done") ? .done : .todo
+    }
 }
 
 enum TaskPriority: Int, Codable, CaseIterable, Identifiable {
@@ -121,6 +126,11 @@ enum RepeatRule: String, Codable, CaseIterable, Identifiable {
         case .monthly: return "每月"
         case .yearly: return "每年"
         }
+    }
+
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = RepeatRule(rawValue: raw) ?? .none
     }
 }
 
@@ -241,6 +251,11 @@ enum TagHue: String, Codable, CaseIterable, Identifiable {
         let idx = all.firstIndex(of: self) ?? 0
         return all[(idx + 1) % all.count]
     }
+
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = TagHue(rawValue: raw) ?? .blue
+    }
 }
 
 struct SubtaskItem: Codable, Identifiable, Equatable, Hashable {
@@ -290,6 +305,74 @@ struct TaskItem: Codable, Identifiable, Equatable, Hashable {
     var deleted: Bool?
     var stamps: [String: Int64]?
 
+    init(
+        id: String,
+        title: String,
+        notes: String,
+        status: TaskStatus,
+        listId: String? = nil,
+        parentId: String? = nil,
+        flagged: Bool? = nil,
+        priority: Int? = nil,
+        url: String? = nil,
+        subtasks: [SubtaskItem] = [],
+        tagIds: [String] = [],
+        dueAt: String? = nil,
+        repeatRule: RepeatRule? = nil,
+        attachments: [String]? = nil,
+        rank: Double = 0,
+        completedAt: Int64? = nil,
+        createdAt: Int64 = 0,
+        updatedAt: Int64 = 0,
+        deleted: Bool? = nil,
+        stamps: [String: Int64]? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.notes = notes
+        self.status = status
+        self.listId = listId
+        self.parentId = parentId
+        self.flagged = flagged
+        self.priority = priority
+        self.url = url
+        self.subtasks = subtasks
+        self.tagIds = tagIds
+        self.dueAt = dueAt
+        self.repeatRule = repeatRule
+        self.attachments = attachments
+        self.rank = rank
+        self.completedAt = completedAt
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+        self.deleted = deleted
+        self.stamps = stamps
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        notes = try c.decodeIfPresent(String.self, forKey: .notes) ?? ""
+        status = try c.decodeIfPresent(TaskStatus.self, forKey: .status) ?? .todo
+        listId = try c.decodeIfPresent(String.self, forKey: .listId)
+        parentId = try c.decodeIfPresent(String.self, forKey: .parentId)
+        flagged = try c.decodeIfPresent(Bool.self, forKey: .flagged)
+        priority = try c.decodeIfPresent(Int.self, forKey: .priority)
+        url = try c.decodeIfPresent(String.self, forKey: .url)
+        subtasks = try c.decodeIfPresent([SubtaskItem].self, forKey: .subtasks) ?? []
+        tagIds = try c.decodeIfPresent([String].self, forKey: .tagIds) ?? []
+        dueAt = try c.decodeIfPresent(String.self, forKey: .dueAt)
+        repeatRule = try c.decodeIfPresent(RepeatRule.self, forKey: .repeatRule)
+        attachments = try c.decodeIfPresent([String].self, forKey: .attachments)
+        rank = try c.decodeIfPresent(Double.self, forKey: .rank) ?? 0
+        completedAt = try c.decodeIfPresent(Int64.self, forKey: .completedAt)
+        createdAt = try c.decodeIfPresent(Int64.self, forKey: .createdAt) ?? 0
+        updatedAt = try c.decodeIfPresent(Int64.self, forKey: .updatedAt) ?? 0
+        deleted = try c.decodeIfPresent(Bool.self, forKey: .deleted)
+        stamps = try c.decodeIfPresent([String: Int64].self, forKey: .stamps)
+    }
+
     var isDeleted: Bool { deleted == true }
     var isDone: Bool { status == .done }
     var isFlagged: Bool { flagged == true }
@@ -324,6 +407,21 @@ struct BoardState: Codable {
     var tags: [TagItem]
     var lists: [TaskListItem]?
     var seeded: Bool
+
+    init(tasks: [TaskItem], tags: [TagItem], lists: [TaskListItem]?, seeded: Bool) {
+        self.tasks = tasks
+        self.tags = tags
+        self.lists = lists
+        self.seeded = seeded
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        tasks = try c.decodeIfPresent([TaskItem].self, forKey: .tasks) ?? []
+        tags = try c.decodeIfPresent([TagItem].self, forKey: .tags) ?? []
+        lists = try c.decodeIfPresent([TaskListItem].self, forKey: .lists)
+        seeded = try c.decodeIfPresent(Bool.self, forKey: .seeded) ?? false
+    }
 }
 
 struct DiscoveredPeer: Codable, Identifiable, Equatable {
