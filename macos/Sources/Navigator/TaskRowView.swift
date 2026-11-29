@@ -11,6 +11,7 @@ struct TaskRowView: View {
     var childCount: Int = 0
 
     @State private var hovered = false
+    @State private var isDropTargeted = false
     @State private var showDuePopover = false
     @State private var showTagPopover = false
     @State private var showImagePopover = false
@@ -19,7 +20,11 @@ struct TaskRowView: View {
     @FocusState private var focusedField: TaskFocusField?
 
     private var isSelected: Bool {
-        store.selectedTaskID == task.id
+        store.selectedTaskID == task.id || store.selectedTaskIDs.contains(task.id)
+    }
+
+    private var isCompleting: Bool {
+        store.completingTaskIDs.contains(task.id)
     }
 
     private var isEditing: Bool {
@@ -40,12 +45,19 @@ struct TaskRowView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if isDropTargeted {
+                Rectangle()
+                    .fill(NavTheme.accentBlue)
+                    .frame(height: 2)
+                    .padding(.horizontal, 6)
+            }
+
             HStack(alignment: .top, spacing: 8) {
                 TaskCheckbox(
-                    checked: task.isDone,
+                    checked: task.isDone || isCompleting,
                     tint: accentTint,
                     size: 15.5,
-                    onToggle: { store.toggleComplete(id: task.id) }
+                    onToggle: { store.toggleCompleteAnimated(id: task.id) }
                 )
                 .padding(.top, 1)
 
@@ -123,11 +135,26 @@ struct TaskRowView: View {
             )
             .contentShape(Rectangle())
             .onTapGesture {
-                store.selectTask(task.id)
+                if NSEvent.modifierFlags.contains(.command) {
+                    store.toggleMultiSelect(task.id)
+                } else {
+                    store.clearMultiSelect()
+                    store.selectTask(task.id)
+                }
             }
+            .opacity(isCompleting ? 0.42 : 1.0)
+            .animation(.easeOut(duration: 0.28), value: isCompleting)
 
             Divider()
                 .padding(.leading, isSubtask ? 58 : 30)
+        }
+        .draggable(task.id)
+        .dropDestination(for: String.self) { droppedIDs, _ in
+            guard let first = droppedIDs.first, first != task.id else { return false }
+            store.reorderTask(draggedID: first, beforeTargetID: task.id)
+            return true
+        } isTargeted: { targeted in
+            isDropTargeted = targeted
         }
         .onHover { hovered = $0 }
         .onAppear {
@@ -242,8 +269,8 @@ struct TaskRowView: View {
             }
             Text(task.title.isEmpty ? "新建提醒事项" : task.title)
                 .font(.system(size: 13.5))
-                .foregroundStyle(task.isDone ? .secondary : .primary)
-                .strikethrough(task.isDone, color: .secondary.opacity(0.6))
+                .foregroundStyle((task.isDone || isCompleting) ? .secondary : .primary)
+                .strikethrough(task.isDone || isCompleting, color: .secondary.opacity(0.6))
         }
         .contentShape(Rectangle())
         .onTapGesture {
@@ -345,10 +372,17 @@ struct TaskRowView: View {
                     if draftTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         store.commitInlineEditIfEmpty(id: task.id)
                     } else {
+                        store.flushPendingSave(id: task.id)
+                        store.applyQuickSyntaxIfNeeded(id: task.id)
                         _ = store.createInlineTask(in: task.effectiveListID, parentID: task.effectiveParentID)
                     }
                 }
+                .onKeyPress(.tab) {
+                    focusedField = .notes
+                    return .handled
+                }
                 .onExitCommand {
+                    store.applyQuickSyntaxIfNeeded(id: task.id)
                     store.endEditing(keepSelection: true)
                 }
         }
@@ -644,36 +678,15 @@ struct TaskRowView: View {
 
     @ViewBuilder
     private func notesWithClickableLinks(_ text: String) -> some View {
-        let lines = text.components(separatedBy: .newlines)
-        VStack(alignment: .leading, spacing: 2) {
-            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                let trimmed = line.trimmingCharacters(in: .whitespaces)
-                if let url = URL(string: trimmed),
-                   let scheme = url.scheme?.lowercased(),
-                   (scheme == "http" || scheme == "https") {
-                    Link(destination: url) {
-                        Text(trimmed)
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(NavTheme.accentBlue)
-                            .underline()
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                    .buttonStyle(.plain)
-                } else {
-                    Text(line)
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(4)
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            draftTitle = task.title
-                            draftNotes = task.notes
-                            store.beginEditing(task.id, field: .notes)
-                        }
-                }
+        Text(DateHelper.attributedNotes(text))
+            .font(.system(size: 12.5))
+            .lineLimit(4)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                draftTitle = task.title
+                draftNotes = task.notes
+                store.beginEditing(task.id, field: .notes)
             }
-        }
     }
 
     private func normalizedURL(_ raw: String) -> URL? {

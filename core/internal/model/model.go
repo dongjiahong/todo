@@ -23,11 +23,12 @@ const (
 type RepeatRule string
 
 const (
-	RepeatNone    RepeatRule = ""
-	RepeatDaily   RepeatRule = "daily"
-	RepeatWeekly  RepeatRule = "weekly"
-	RepeatMonthly RepeatRule = "monthly"
-	RepeatYearly  RepeatRule = "yearly"
+	RepeatNone     RepeatRule = ""
+	RepeatDaily    RepeatRule = "daily"
+	RepeatWeekdays RepeatRule = "weekdays"
+	RepeatWeekly   RepeatRule = "weekly"
+	RepeatMonthly  RepeatRule = "monthly"
+	RepeatYearly   RepeatRule = "yearly"
 )
 
 // TagHue is one of five refined semantic hues.
@@ -293,7 +294,8 @@ func MergeList(a, b TaskList) TaskList {
 }
 
 // AdvanceDue computes the next occurrence for a repeating task ("YYYY-MM-DDTHH:mm").
-// Clamps shorter months (e.g., Jan 31 + 1 month -> Feb 28/29).
+// Clamps shorter months (e.g., Jan 31 + 1 month -> Feb 28/29) and skips past overdue occurrences
+// so completing an overdue repeating task schedules the next future occurrence.
 func AdvanceDue(dueAt string, rule RepeatRule) string {
 	if dueAt == "" || rule == RepeatNone {
 		return ""
@@ -303,18 +305,36 @@ func AdvanceDue(dueAt string, rule RepeatRule) string {
 	if err != nil {
 		return dueAt
 	}
-	switch rule {
-	case RepeatDaily:
-		return t.AddDate(0, 0, 1).Format(layout)
-	case RepeatWeekly:
-		return t.AddDate(0, 0, 7).Format(layout)
-	case RepeatMonthly:
-		return addMonthsClamped(t, 1).Format(layout)
-	case RepeatYearly:
-		return addMonthsClamped(t, 12).Format(layout)
-	default:
-		return dueAt
+	step := func(cur time.Time) time.Time {
+		switch rule {
+		case RepeatDaily:
+			return cur.AddDate(0, 0, 1)
+		case RepeatWeekdays:
+			next := cur.AddDate(0, 0, 1)
+			for next.Weekday() == time.Saturday || next.Weekday() == time.Sunday {
+				next = next.AddDate(0, 0, 1)
+			}
+			return next
+		case RepeatWeekly:
+			return cur.AddDate(0, 0, 7)
+		case RepeatMonthly:
+			return addMonthsClamped(cur, 1)
+		case RepeatYearly:
+			return addMonthsClamped(cur, 12)
+		default:
+			return cur
+		}
 	}
+	next := step(t)
+	now := time.Now()
+	for i := 0; i < 4000 && !next.After(now); i++ {
+		advanced := step(next)
+		if !advanced.After(next) {
+			break
+		}
+		next = advanced
+	}
+	return next.Format(layout)
 }
 
 func addMonthsClamped(t time.Time, months int) time.Time {

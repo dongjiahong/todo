@@ -72,7 +72,8 @@ fun NavigatorRoot(vm: NavigatorViewModel = viewModel()) {
     val c = ThingsTheme.colors
     val context = LocalContext.current
     val state by vm.state.collectAsState()
-    var route by remember { mutableStateOf<NavRoute>(NavRoute.Overview) }
+    val defaultHomeRoute: NavRoute = if (state.defaultHomePage == "all") NavRoute.All else NavRoute.Today
+    var route by remember { mutableStateOf<NavRoute>(defaultHomeRoute) }
     var inspectorTaskId by remember { mutableStateOf<String?>(null) }
     var quickQuery by remember { mutableStateOf("") }
     var showCapture by remember { mutableStateOf(false) }
@@ -84,6 +85,7 @@ fun NavigatorRoot(vm: NavigatorViewModel = viewModel()) {
     var refreshing by remember { mutableStateOf(false) }
     var lastBackPressMs by remember { mutableLongStateOf(0L) }
 
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
@@ -111,8 +113,9 @@ fun NavigatorRoot(vm: NavigatorViewModel = viewModel()) {
         when {
             inspectorTaskId != null -> inspectorTaskId = null
             state.editingTaskId != null -> vm.setEditingTask(null)
-            route == NavRoute.Overview && quickQuery.isNotEmpty() -> quickQuery = ""
-            route != NavRoute.Overview -> route = NavRoute.Overview
+            drawerState.isOpen && quickQuery.isNotEmpty() -> quickQuery = ""
+            drawerState.isOpen -> scope.launch { drawerState.close() }
+            route != defaultHomeRoute -> route = defaultHomeRoute
             else -> {
                 val now = System.currentTimeMillis()
                 if (now - lastBackPressMs < 2000L) {
@@ -125,27 +128,15 @@ fun NavigatorRoot(vm: NavigatorViewModel = viewModel()) {
         }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(if (route == NavRoute.Overview) c.hubBackground else c.listBackground)
-    ) {
-        AnimatedContent(
-            targetState = route,
-            transitionSpec = {
-                val goingToOverview = targetState == NavRoute.Overview
-                if (goingToOverview) {
-                    (slideInHorizontally(tween(220)) { -it / 5 } + fadeIn(tween(220)))
-                        .togetherWith(slideOutHorizontally(tween(220)) { it / 4 } + fadeOut(tween(180)))
-                } else {
-                    (slideInHorizontally(tween(220)) { it / 4 } + fadeIn(tween(220)))
-                        .togetherWith(slideOutHorizontally(tween(220)) { -it / 5 } + fadeOut(tween(180)))
-                }
-            },
-            label = "routeTransition"
-        ) { targetRoute ->
-            when (targetRoute) {
-                NavRoute.Overview -> OverviewScreen(
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        gesturesEnabled = state.editingTaskId == null,
+        drawerContent = {
+            ModalDrawerSheet(
+                drawerContainerColor = c.hubBackground,
+                modifier = Modifier.widthIn(min = 290.dp, max = 330.dp)
+            ) {
+                OverviewScreen(
                     state = state,
                     vm = vm,
                     quickQuery = quickQuery,
@@ -153,9 +144,16 @@ fun NavigatorRoot(vm: NavigatorViewModel = viewModel()) {
                     onNavigate = { next ->
                         quickQuery = ""
                         route = next
+                        scope.launch { drawerState.close() }
                     },
-                    onOpenInspector = { inspectorTaskId = it },
-                    onNewReminder = { showCapture = true },
+                    onOpenInspector = {
+                        inspectorTaskId = it
+                        scope.launch { drawerState.close() }
+                    },
+                    onNewReminder = {
+                        scope.launch { drawerState.close() }
+                        showCapture = true
+                    },
                     onAddList = {
                         editingList = null
                         showAddList = true
@@ -168,71 +166,76 @@ fun NavigatorRoot(vm: NavigatorViewModel = viewModel()) {
                     onOpenSettings = { showSettingsSheet = true },
                     onOpenTagManager = { showTagSheet = true }
                 )
-
-                else -> {
-                    PullToRefreshBox(
-                        isRefreshing = refreshing,
-                        onRefresh = {
-                            refreshing = true
-                            vm.syncNow()
-                            scope.launch {
-                                delay(600)
-                                refreshing = false
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        TaskListScreen(
-                            route = targetRoute,
-                            state = state,
-                            vm = vm,
-                            onBackToLists = { route = NavRoute.Overview },
-                            onOpenInspector = { inspectorTaskId = it }
-                        )
-                    }
-                }
             }
         }
-
-        SnackbarHost(
-            hostState = snackbarHostState,
+    ) {
+        Box(
             modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 68.dp)
-        ) { data ->
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = if (c.isDark) Color(0xFF2D323E) else Color(0xFF1F2430),
-                contentColor = Color.White,
-                shadowElevation = 6.dp
+                .fillMaxSize()
+                .background(c.listBackground)
+        ) {
+            PullToRefreshBox(
+                isRefreshing = refreshing,
+                onRefresh = {
+                    refreshing = true
+                    vm.syncNow()
+                    scope.launch {
+                        delay(600)
+                        refreshing = false
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                TaskListScreen(
+                    route = route,
+                    state = state,
+                    vm = vm,
+                    onOpenDrawer = { scope.launch { drawerState.open() } },
+                    onNavigate = { next -> route = next },
+                    onOpenInspector = { inspectorTaskId = it }
+                )
+            }
+
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 68.dp)
+            ) { data ->
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (c.isDark) Color(0xFF2D323E) else Color(0xFF1F2430),
+                    contentColor = Color.White,
+                    shadowElevation = 6.dp
                 ) {
-                    Text(
-                        text = data.visuals.message,
-                        fontSize = 14.sp,
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    data.visuals.actionLabel?.let { label ->
-                        Spacer(Modifier.width(12.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(
-                            text = label,
+                            text = data.visuals.message,
                             fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFF66A3FF),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { data.performAction() }
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
+                        data.visuals.actionLabel?.let { label ->
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                text = label,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFF66A3FF),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { data.performAction() }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -298,7 +301,7 @@ fun NavigatorRoot(vm: NavigatorViewModel = viewModel()) {
                 {
                     vm.deleteList(target.id)
                     if (route == NavRoute.CustomList(target.id)) {
-                        route = NavRoute.Overview
+                        route = defaultHomeRoute
                     }
                 }
             }

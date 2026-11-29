@@ -38,7 +38,12 @@ data class NavigatorUiState(
     val editingTaskId: String? = null,
     val undoMessage: UndoMessage? = null,
     val appearanceMode: String = "system", // "system" | "light" | "dark"
-    val leadReminderMinutes: Int = 0
+    val leadReminderMinutes: Int = 0,
+    val defaultHomePage: String = "today", // "today" | "all"
+    val sortOrder: String = "manual", // "manual" | "dueDate" | "priority" | "createdAt"
+    val priorityFilter: Int? = null,
+    val collapsedParentIds: Set<String> = emptySet(),
+    val completingTaskIds: Set<String> = emptySet()
 ) {
     val liveTasks: List<TaskItem> get() = tasks.filter { !it.deleted }
     val liveTags: List<TagItem> get() = tags.filter { !it.deleted }.sortedBy { it.order }
@@ -97,6 +102,67 @@ data class NavigatorUiState(
 
     fun allTaggedActiveTasks(): List<TaskItem> =
         liveTasks.filter { !it.isDone && it.tagIds.isNotEmpty() }
+
+    fun subtaskProgress(parentId: String): Pair<Int, Int> {
+        val kids = liveTasks.filter { it.effectiveParentId == parentId }
+        if (kids.isEmpty()) return 0 to 0
+        return kids.count { it.isDone } to kids.size
+    }
+
+    private fun sortTopLevel(items: List<TaskItem>): List<TaskItem> {
+        val filtered = if (priorityFilter != null) items.filter { it.priority == priorityFilter } else items
+        return when (sortOrder) {
+            "dueDate" -> filtered.sortedWith(compareBy<TaskItem> { it.dueAt ?: "9999-99-99" }.thenBy { it.rank })
+            "priority" -> filtered.sortedWith(compareByDescending<TaskItem> { it.priority }.thenBy { it.rank })
+            "createdAt" -> filtered.sortedByDescending { it.createdAt }
+            else -> filtered
+        }
+    }
+
+    fun orderedHierarchy(source: List<TaskItem>, includeCompletedChildren: Boolean = false): List<com.lele.navigator.model.TaskDisplayRow> {
+        val idSet = source.map { it.id }.toSet()
+        val byId = source.associateBy { it.id }
+        val childrenByParent = mutableMapOf<String, MutableList<TaskItem>>()
+        val childIds = mutableSetOf<String>()
+
+        for (task in source) {
+            val pid = task.effectiveParentId
+            if (pid != null && pid != task.id && idSet.contains(pid) && byId[pid]?.effectiveParentId == null) {
+                childrenByParent.getOrPut(pid) { mutableListOf() }.add(task)
+                childIds.add(task.id)
+            }
+        }
+
+        val completedChildrenByParent = mutableMapOf<String, MutableList<TaskItem>>()
+        if (includeCompletedChildren) {
+            for (task in liveTasks) {
+                if (!task.isDone) continue
+                val pid = task.effectiveParentId ?: continue
+                val parent = byId[pid]
+                if (!idSet.contains(task.id) && parent != null && !parent.isDone && parent.effectiveParentId == null) {
+                    completedChildrenByParent.getOrPut(pid) { mutableListOf() }.add(task)
+                }
+            }
+        }
+
+        val topLevel = sortTopLevel(source.filter { !childIds.contains(it.id) })
+        val rows = mutableListOf<com.lele.navigator.model.TaskDisplayRow>()
+        for (task in topLevel) {
+            val activeKids = childrenByParent[task.id].orEmpty()
+            val doneKids = completedChildrenByParent[task.id].orEmpty()
+            val totalKids = activeKids.size + doneKids.size
+            rows.add(com.lele.navigator.model.TaskDisplayRow(task = task, isSubtask = false, childCount = totalKids))
+            if (totalKids > 0 && !collapsedParentIds.contains(task.id)) {
+                for (child in activeKids) {
+                    rows.add(com.lele.navigator.model.TaskDisplayRow(task = child, isSubtask = true, childCount = 0))
+                }
+                for (child in doneKids) {
+                    rows.add(com.lele.navigator.model.TaskDisplayRow(task = child, isSubtask = true, childCount = 0))
+                }
+            }
+        }
+        return rows
+    }
 }
 
 class NavigatorViewModel(app: Application) : AndroidViewModel(app) {
@@ -106,7 +172,9 @@ class NavigatorViewModel(app: Application) : AndroidViewModel(app) {
     private val _state = MutableStateFlow(
         NavigatorUiState(
             appearanceMode = prefs.getString("appearance_mode", "system") ?: "system",
-            leadReminderMinutes = prefs.getInt("lead_reminder_minutes", 0)
+            leadReminderMinutes = prefs.getInt("lead_reminder_minutes", 0),
+            defaultHomePage = prefs.getString("default_home_page", "today") ?: "today",
+            sortOrder = prefs.getString("sort_order", "manual") ?: "manual"
         )
     )
     val state: StateFlow<NavigatorUiState> = _state.asStateFlow()
@@ -155,6 +223,97 @@ class NavigatorViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(appearanceMode = mode) }
     }
 
+    fun setDefaultHomePage(page: String) {
+        prefs.edit().putString("default_home_page", page).apply()
+        _state.update { it.copy(defaultHomePage = page) }
+    }
+
+    fun setSortOrder(order: String) {
+        prefs.edit().putString("sort_order", order).apply()
+        _state.update { it.copy(sortOrder = order) }
+    }
+
+    fun setPriorityFilter(priority: Int?) {
+        _state.update { it.copy(priorityFilter = priority) }
+    }
+
+    fun toggleCollapse(parentId: String) {
+        _state.update { st ->
+            val next = if (st.collapsedParentIds.contains(parentId)) st.collapsedParentIds - parentId else st.collapsedParentIds + parentId
+            st.copy(collapsedParentIds = next)
+        }
+    }
+
+    fun toggleCompleteAnimated(taskId: String) {
+        val existing = _state.value.liveTasks.firstOrNull { it.id == taskId } ?: return
+        if (existing.isDone) {
+            toggleComplete(taskId)
+            return
+        }
+        if (_state.value.completingTaskIds.contains(taskId)) return
+        _state.update { st ->
+            st.copy(
+                completingTaskIds = st.completingTaskIds + taskId,
+                editingTaskId = if (st.editingTaskId == taskId) null else st.editingTaskId
+            )
+        }
+        viewModelScope.launch {
+            delay(380L)
+            _state.update { it.copy(completingTaskIds = it.completingTaskIds - taskId) }
+            toggleComplete(taskId)
+        }
+    }
+
+    fun applyQuickSyntaxIfNeeded(taskId: String) {
+        val existing = _state.value.liveTasks.firstOrNull { it.id == taskId } ?: return
+        val parsed = com.lele.navigator.model.QuickTitleParser.parse(existing.title, _state.value.liveTags)
+        val hasChanges = parsed.cleanTitle != existing.title ||
+            parsed.matchedTagIds.isNotEmpty() ||
+            parsed.priority != null ||
+            (parsed.dueAt != null && existing.dueAt.isNullOrBlank())
+        if (!hasChanges) return
+        updateTask(taskId) { t, now ->
+            var nextStamps = t.stamps + ("title" to now)
+            val nextTags = (t.tagIds + parsed.matchedTagIds).distinct()
+            if (nextTags != t.tagIds) nextStamps = nextStamps + ("tagIds" to now)
+            val nextPrio = parsed.priority ?: t.priority
+            if (nextPrio != t.priority) nextStamps = nextStamps + ("priority" to now)
+            val nextDue = if (t.dueAt.isNullOrBlank() && parsed.dueAt != null) parsed.dueAt else t.dueAt
+            if (nextDue != t.dueAt) nextStamps = nextStamps + ("dueAt" to now)
+            t.copy(
+                title = parsed.cleanTitle,
+                tagIds = nextTags,
+                priority = nextPrio,
+                dueAt = nextDue,
+                stamps = nextStamps
+            )
+        }
+    }
+
+    fun listSnapshots(): List<com.lele.navigator.model.SnapshotInfo> {
+        val dir = java.io.File(getApplication<Application>().filesDir, "backups")
+        val files = dir.listFiles { f -> f.isFile && f.name.startsWith("navigator-") && f.name.endsWith(".json") }
+            ?: return emptyList()
+        return files.sortedByDescending { it.name }.map { f ->
+            val dateLabel = f.name.removePrefix("navigator-").removeSuffix(".json")
+            val size = f.length()
+            val sizeText = if (size >= 1024L) String.format("%.1f KB", size / 1024.0) else "$size B"
+            com.lele.navigator.model.SnapshotInfo(f.name, dateLabel, sizeText, f.absolutePath)
+        }
+    }
+
+    fun restoreSnapshot(snap: com.lele.navigator.model.SnapshotInfo) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val raw = runCatching { java.io.File(snap.path).readText() }.getOrDefault("")
+            if (raw.isNotBlank() && repo.importJSON(raw)) {
+                reloadInternal()
+                showToastMessage("已从快照 ${snap.dateLabel} 合并恢复数据")
+            } else {
+                showToastMessage("恢复快照失败")
+            }
+        }
+    }
+
     fun setLeadReminderMinutes(minutes: Int) {
         prefs.edit().putInt("lead_reminder_minutes", minutes).apply()
         _state.update { it.copy(leadReminderMinutes = minutes) }
@@ -170,6 +329,7 @@ class NavigatorViewModel(app: Application) : AndroidViewModel(app) {
     fun setEditingTask(taskId: String?) {
         val prev = _state.value.editingTaskId
         if (prev != null && prev != taskId) {
+            applyQuickSyntaxIfNeeded(prev)
             commitInlineEditIfEmpty(prev)
         }
         _state.update { it.copy(editingTaskId = taskId) }
@@ -177,7 +337,8 @@ class NavigatorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun commitInlineEditIfEmpty(taskId: String) {
         val existing = _state.value.liveTasks.firstOrNull { it.id == taskId } ?: return
-        if (existing.title.isBlank() && existing.notes.isBlank() && existing.subtasks.isEmpty() && existing.attachments.isEmpty()) {
+        val hasChild = _state.value.liveTasks.any { !it.isDone && it.effectiveParentId == taskId }
+        if (existing.title.isBlank() && existing.notes.isBlank() && existing.subtasks.isEmpty() && existing.attachments.isEmpty() && !hasChild) {
             viewModelScope.launch(Dispatchers.IO) {
                 repo.deleteTask(taskId, true)
                 reloadInternal()
@@ -196,32 +357,93 @@ class NavigatorViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(undoMessage = UndoMessage(text, undo = null)) }
     }
 
+    fun canIndentTask(taskId: String): Boolean {
+        val st = _state.value
+        val task = st.liveTasks.firstOrNull { it.id == taskId } ?: return false
+        if (task.isDone || task.effectiveParentId != null) return false
+        if (st.liveTasks.any { !it.isDone && it.effectiveParentId == taskId }) return false
+        val topLevel = st.activeTasksInList(task.effectiveListId).filter { it.effectiveParentId == null }
+        val idx = topLevel.indexOfFirst { it.id == taskId }
+        return idx > 0
+    }
+
+    fun indentTask(taskId: String) {
+        if (!canIndentTask(taskId)) return
+        val st = _state.value
+        val task = st.liveTasks.firstOrNull { it.id == taskId } ?: return
+        val listTasks = st.activeTasksInList(task.effectiveListId)
+        val topLevel = listTasks.filter { it.effectiveParentId == null }
+        val idx = topLevel.indexOfFirst { it.id == taskId }
+        if (idx <= 0) return
+        val newParent = topLevel[idx - 1]
+        val nextRank = (listTasks.filter { it.effectiveParentId == newParent.id }.maxOfOrNull { it.rank } ?: newParent.rank) + 100.0
+        _state.update { it.copy(collapsedParentIds = it.collapsedParentIds - newParent.id) }
+        updateTask(taskId) { t, now ->
+            t.copy(
+                parentId = newParent.id,
+                rank = nextRank,
+                stamps = t.stamps + ("parentId" to now) + ("rank" to now)
+            )
+        }
+    }
+
+    fun canOutdentTask(taskId: String): Boolean {
+        val task = _state.value.liveTasks.firstOrNull { it.id == taskId } ?: return false
+        return !task.isDone && task.effectiveParentId != null
+    }
+
+    fun outdentTask(taskId: String) {
+        if (!canOutdentTask(taskId)) return
+        val maxRank = _state.value.liveTasks.maxOfOrNull { it.rank } ?: 0.0
+        updateTask(taskId) { t, now ->
+            t.copy(
+                parentId = null,
+                rank = maxRank + 1000.0,
+                stamps = t.stamps + ("parentId" to now) + ("rank" to now)
+            )
+        }
+    }
+
     fun createInlineTask(
         listId: String? = null,
+        parentId: String? = null,
         title: String = "",
         dueAt: String? = null,
         flagged: Boolean = false,
         tagIds: List<String> = emptyList(),
         focusInline: Boolean = true
     ) {
-        val targetList = if (!listId.isNullOrBlank()) listId else _state.value.liveLists.first().id
+        val stNow = _state.value
+        val targetList = when {
+            !parentId.isNullOrBlank() -> stNow.liveTasks.firstOrNull { it.id == parentId }?.effectiveListId
+                ?: stNow.liveLists.first().id
+            !listId.isNullOrBlank() -> listId
+            else -> stNow.liveLists.first().id
+        }
         val now = System.currentTimeMillis()
-        val maxRank = _state.value.liveTasks.maxOfOrNull { it.rank } ?: 0.0
+        val nextRank = if (!parentId.isNullOrBlank()) {
+            val kids = stNow.liveTasks.filter { !it.isDone && it.effectiveParentId == parentId }
+            val parentRank = stNow.liveTasks.firstOrNull { it.id == parentId }?.rank ?: 0.0
+            (kids.maxOfOrNull { it.rank } ?: parentRank) + 100.0
+        } else {
+            (stNow.liveTasks.maxOfOrNull { it.rank } ?: 0.0) + 1000.0
+        }
         val newId = "t_${UUID.randomUUID().toString().take(12)}"
         val task = TaskItem(
             id = newId,
             title = title.trim(),
             status = "todo",
             listId = targetList,
+            parentId = parentId,
             flagged = flagged,
             priority = 0,
             tagIds = tagIds,
             dueAt = dueAt,
-            rank = maxRank + 1000.0,
+            rank = nextRank,
             createdAt = now,
             updatedAt = now,
             stamps = mapOf(
-                "title" to now, "status" to now, "listId" to now,
+                "title" to now, "status" to now, "listId" to now, "parentId" to now,
                 "flagged" to now, "priority" to now, "tagIds" to now,
                 "dueAt" to now, "rank" to now, "deleted" to now
             )
@@ -229,6 +451,7 @@ class NavigatorViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { st ->
             st.copy(
                 tasks = st.tasks + task,
+                collapsedParentIds = if (parentId != null) st.collapsedParentIds - parentId else st.collapsedParentIds,
                 editingTaskId = if (focusInline) newId else st.editingTaskId
             )
         }

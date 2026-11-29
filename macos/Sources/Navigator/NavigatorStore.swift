@@ -97,13 +97,20 @@ final class NavigatorStore {
 
     var section: NavSection = .all
     var selectedTaskID: String?
+    var selectedTaskIDs: Set<String> = []
     var editingTaskID: String?
     var focusRequest: TaskFocusRequest?
     var inspectorTaskID: String?
     var collapsedParentIDs: Set<String> = []
+    var completingTaskIDs: Set<String> = []
     var showCompletedInSection: Bool = false
     var searchQuery: String = ""
     var focusSearchTrigger: Int = 0
+
+    var sortOrder: TaskSortOrder = TaskSortOrder(rawValue: UserDefaults.standard.string(forKey: "nav.sortOrder") ?? "") ?? .manual {
+        didSet { UserDefaults.standard.set(sortOrder.rawValue, forKey: "nav.sortOrder") }
+    }
+    var priorityFilter: TaskPriority? = nil
 
     var appearance: AppAppearance = AppAppearance(rawValue: UserDefaults.standard.string(forKey: "nav.appearance") ?? "") ?? .system {
         didSet { UserDefaults.standard.set(appearance.rawValue, forKey: "nav.appearance") }
@@ -382,6 +389,185 @@ final class NavigatorStore {
         return (kids.filter(\.isDone).count, kids.count)
     }
 
+    func toggleMultiSelect(_ id: String) {
+        endEditing(keepSelection: true)
+        if selectedTaskIDs.contains(id) {
+            selectedTaskIDs.remove(id)
+        } else {
+            if let cur = selectedTaskID, !selectedTaskIDs.contains(cur) {
+                selectedTaskIDs.insert(cur)
+            }
+            selectedTaskIDs.insert(id)
+        }
+        selectedTaskID = id
+    }
+
+    func clearMultiSelect() {
+        selectedTaskIDs.removeAll()
+    }
+
+    func batchMoveToList(_ listID: String) {
+        let ids = Array(selectedTaskIDs)
+        guard !ids.isEmpty else { return }
+        for id in ids { moveTaskToList(id: id, listID: listID) }
+        selectedTaskIDs.removeAll()
+    }
+
+    func batchSetDue(_ dueAt: String?) {
+        let ids = Array(selectedTaskIDs)
+        guard !ids.isEmpty else { return }
+        for id in ids {
+            patchTask(id: id) { t, now in
+                t.dueAt = dueAt
+                t.stamps?["dueAt"] = now
+            }
+        }
+        selectedTaskIDs.removeAll()
+    }
+
+    func batchDelete() {
+        let ids = Array(selectedTaskIDs)
+        guard !ids.isEmpty else { return }
+        selectedTaskIDs.removeAll()
+        for id in ids { deleteTask(id: id) }
+    }
+
+    func reorderTask(draggedID: String, beforeTargetID targetID: String) {
+        guard draggedID != targetID,
+              let dragged = liveTasks.first(where: { $0.id == draggedID }),
+              let target = liveTasks.first(where: { $0.id == targetID }),
+              !dragged.isDone, !target.isDone else { return }
+        let targetListID = target.effectiveListID
+        let targetParentID = target.effectiveParentID
+        let siblings = activeTasks(in: targetListID)
+            .filter { $0.effectiveParentID == targetParentID && $0.id != draggedID }
+            .sorted { a, b in a.rank != b.rank ? a.rank < b.rank : a.createdAt < b.createdAt }
+        let newRank: Double
+        if let idx = siblings.firstIndex(where: { $0.id == targetID }) {
+            let nextRank = siblings[idx].rank
+            if idx == 0 {
+                newRank = nextRank - 500
+            } else {
+                let prevRank = siblings[idx - 1].rank
+                newRank = (prevRank + nextRank) / 2.0
+            }
+        } else {
+            newRank = target.rank - 100
+        }
+        patchTask(id: draggedID, rescheduleNotifications: false) { t, now in
+            t.listId = targetListID
+            t.parentId = targetParentID
+            t.rank = newRank
+            t.stamps?["listId"] = now
+            t.stamps?["parentId"] = now
+            t.stamps?["rank"] = now
+        }
+        reload()
+    }
+
+    func toggleCompleteAnimated(id: String) {
+        guard let task = liveTasks.first(where: { $0.id == id }) else { return }
+        if task.isDone {
+            toggleComplete(id: id, forceDone: false)
+            return
+        }
+        if completingTaskIDs.contains(id) { return }
+        completingTaskIDs.insert(id)
+        if editingTaskID == id {
+            endEditing(keepSelection: false)
+        }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 380_000_000)
+            guard let self else { return }
+            self.completingTaskIDs.remove(id)
+            self.toggleComplete(id: id, forceDone: true)
+        }
+    }
+
+    func applyQuickSyntaxIfNeeded(id: String) {
+        guard let task = liveTasks.first(where: { $0.id == id }) else { return }
+        let parsed = QuickTitleParser.parse(task.title, tags: liveTags)
+        let hasChanges = parsed.cleanTitle != task.title
+            || !parsed.matchedTagIDs.isEmpty
+            || parsed.priority != nil
+            || (parsed.dueAt != nil && (task.dueAt == nil || task.dueAt!.isEmpty))
+        guard hasChanges else { return }
+        patchTask(id: id) { t, now in
+            t.title = parsed.cleanTitle
+            t.stamps?["title"] = now
+            for tid in parsed.matchedTagIDs where !t.tagIds.contains(tid) {
+                t.tagIds.append(tid)
+                t.stamps?["tagIds"] = now
+            }
+            if let p = parsed.priority {
+                t.priority = p.rawValue
+                t.stamps?["priority"] = now
+            }
+            if let due = parsed.dueAt, (t.dueAt == nil || t.dueAt!.isEmpty) {
+                t.dueAt = due
+                t.stamps?["dueAt"] = now
+            }
+        }
+    }
+
+    func listSnapshots() -> [SnapshotInfo] {
+        guard !dataDirPath.isEmpty else { return [] }
+        let dir = URL(fileURLWithPath: dataDirPath).appendingPathComponent("backups", isDirectory: true)
+        guard let entries = try? FileManager.default.contentsOfDirectory(
+            at: dir,
+            includingPropertiesForKeys: [.fileSizeKey],
+            options: [.skipsHiddenFiles]
+        ) else { return [] }
+        return entries
+            .filter { $0.lastPathComponent.hasPrefix("navigator-") && $0.pathExtension == "json" }
+            .sorted { $0.lastPathComponent > $1.lastPathComponent }
+            .map { url in
+                let name = url.lastPathComponent
+                let dateLabel = name
+                    .replacingOccurrences(of: "navigator-", with: "")
+                    .replacingOccurrences(of: ".json", with: "")
+                let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+                let sizeText = size >= 1024 ? String(format: "%.1f KB", Double(size) / 1024.0) : "\(size) B"
+                return SnapshotInfo(name: name, dateLabel: dateLabel, sizeText: sizeText, url: url)
+            }
+    }
+
+    func restoreSnapshot(_ snap: SnapshotInfo) {
+        guard let raw = try? String(contentsOf: snap.url, encoding: .utf8), !raw.isEmpty else { return }
+        bridge.importJSON(raw)
+        reload()
+        showUndo(message: "已从快照 \(snap.dateLabel) 合并恢复数据") {}
+    }
+
+    private func sortTopLevel(_ items: [TaskItem]) -> [TaskItem] {
+        let filtered: [TaskItem]
+        if let pf = priorityFilter {
+            filtered = items.filter { $0.taskPriority == pf }
+        } else {
+            filtered = items
+        }
+        switch sortOrder {
+        case .manual:
+            return filtered
+        case .dueDate:
+            return filtered.sorted { a, b in
+                let da = a.dueAt ?? "9999-99-99"
+                let db = b.dueAt ?? "9999-99-99"
+                if da != db { return da < db }
+                return a.rank < b.rank
+            }
+        case .priority:
+            return filtered.sorted { a, b in
+                if a.taskPriority.rawValue != b.taskPriority.rawValue {
+                    return a.taskPriority.rawValue > b.taskPriority.rawValue
+                }
+                return a.rank < b.rank
+            }
+        case .createdAt:
+            return filtered.sorted { $0.createdAt > $1.createdAt }
+        }
+    }
+
     func orderedHierarchy(from source: [TaskItem], includeCompletedChildren: Bool = false) -> [TaskDisplayRow] {
         let idSet = Set(source.map(\.id))
         let byID = Dictionary(uniqueKeysWithValues: source.map { ($0.id, $0) })
@@ -417,9 +603,10 @@ final class NavigatorStore {
             }
         }
 
+        let topLevel = sortTopLevel(source.filter { !childIDSet.contains($0.id) })
         var rows: [TaskDisplayRow] = []
         rows.reserveCapacity(source.count)
-        for task in source where !childIDSet.contains(task.id) {
+        for task in topLevel {
             let activeKids = childrenByParent[task.id] ?? []
             let doneKids = completedChildrenByParent[task.id] ?? []
             let totalKids = activeKids.count + doneKids.count

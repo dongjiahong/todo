@@ -106,6 +106,7 @@ enum ListIcon: String, Codable, CaseIterable, Identifiable {
 enum RepeatRule: String, Codable, CaseIterable, Identifiable {
     case none = ""
     case daily = "daily"
+    case weekdays = "weekdays"
     case weekly = "weekly"
     case monthly = "monthly"
     case yearly = "yearly"
@@ -116,10 +117,110 @@ enum RepeatRule: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .none: return "不重复"
         case .daily: return "每天"
+        case .weekdays: return "工作日"
         case .weekly: return "每周"
         case .monthly: return "每月"
         case .yearly: return "每年"
         }
+    }
+}
+
+enum TaskSortOrder: String, CaseIterable, Identifiable {
+    case manual
+    case dueDate
+    case priority
+    case createdAt
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .manual: return "手动排序"
+        case .dueDate: return "按截止日期"
+        case .priority: return "按优先级"
+        case .createdAt: return "按创建时间"
+        }
+    }
+}
+
+struct SnapshotInfo: Identifiable, Equatable {
+    let name: String
+    let dateLabel: String
+    let sizeText: String
+    let url: URL
+
+    var id: String { name }
+}
+
+struct QuickParseResult {
+    var cleanTitle: String
+    var matchedTagIDs: [String]
+    var priority: TaskPriority?
+    var dueAt: String?
+}
+
+enum QuickTitleParser {
+    static func parse(_ raw: String, tags: [TagItem]) -> QuickParseResult {
+        var title = raw
+        var matchedTagIDs: [String] = []
+        var priority: TaskPriority? = nil
+        var dueAt: String? = nil
+
+        // Match #tag tokens against existing tags
+        let tokens = title.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
+        var kept: [String] = []
+        var i = 0
+        while i < tokens.count {
+            let tok = tokens[i]
+            if tok.hasPrefix("#") && tok.count > 1 {
+                let name = String(tok.dropFirst()).lowercased()
+                if let tag = tags.first(where: { $0.label.lowercased() == name }) {
+                    if !matchedTagIDs.contains(tag.id) { matchedTagIDs.append(tag.id) }
+                    i += 1
+                    continue
+                }
+            }
+            if tok == "!3" || tok == "!!!" {
+                priority = .high
+                i += 1
+                continue
+            } else if tok == "!2" || tok == "!!" {
+                priority = .medium
+                i += 1
+                continue
+            } else if tok == "!1" {
+                priority = .low
+                i += 1
+                continue
+            }
+            if dueAt == nil && (tok == "今天" || tok == "明天" || tok == "后天") {
+                let offset = tok == "今天" ? 0 : (tok == "明天" ? 1 : 2)
+                var hour = 18
+                var minute = 0
+                var consumedNext = false
+                if i + 1 < tokens.count, let hm = parseTimeToken(tokens[i + 1]) {
+                    hour = hm.0
+                    minute = hm.1
+                    consumedNext = true
+                }
+                dueAt = DateHelper.presetDate(daysOffset: offset, hour: hour, minute: minute)
+                i += consumedNext ? 2 : 1
+                continue
+            }
+            kept.append(tok)
+            i += 1
+        }
+        title = kept.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        if title.isEmpty { title = raw }
+        return QuickParseResult(cleanTitle: title, matchedTagIDs: matchedTagIDs, priority: priority, dueAt: dueAt)
+    }
+
+    private static func parseTimeToken(_ tok: String) -> (Int, Int)? {
+        let normalized = tok.replacingOccurrences(of: "：", with: ":")
+        let parts = normalized.split(separator: ":")
+        guard parts.count == 2, let h = Int(parts[0]), let m = Int(parts[1]),
+              (0...23).contains(h), (0...59).contains(m) else { return nil }
+        return (h, m)
     }
 }
 
@@ -401,6 +502,22 @@ enum DateHelper {
             }
         }
         return urls
+    }
+
+    static func attributedNotes(_ text: String) -> AttributedString {
+        var attr = AttributedString(text)
+        attr.foregroundColor = .secondary
+        guard let detector = linkDetector, !text.isEmpty else { return attr }
+        let nsRange = NSRange(text.startIndex..<text.endIndex, in: text)
+        detector.enumerateMatches(in: text, options: [], range: nsRange) { match, _, _ in
+            guard let match, let url = match.url,
+                  let swiftRange = Range(match.range, in: text),
+                  let attrRange = Range(swiftRange, in: attr) else { return }
+            attr[attrRange].link = url
+            attr[attrRange].foregroundColor = NavTheme.accentBlue
+            attr[attrRange].underlineStyle = .single
+        }
+        return attr
     }
 
     static func upcomingGroupTitle(for dueAt: String?) -> String {

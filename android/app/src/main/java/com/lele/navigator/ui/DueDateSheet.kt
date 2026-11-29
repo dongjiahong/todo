@@ -357,7 +357,7 @@ fun DueDateSheet(
                     Text("重复", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = c.inkSecondary)
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("" to "不重复", "daily" to "每天", "weekly" to "每周", "monthly" to "每月", "yearly" to "每年").forEach { (id, label) ->
+                    listOf("" to "不重复", "daily" to "每天", "weekdays" to "工作日", "weekly" to "每周", "monthly" to "每月", "yearly" to "每年").forEach { (id, label) ->
                         SelectablePill(label, repeatRule == id) { repeatRule = id }
                     }
                 }

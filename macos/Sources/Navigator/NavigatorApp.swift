@@ -78,6 +78,94 @@ struct NavigatorApp: App {
                 .keyboardShortcut("e", modifiers: [.command, .shift])
             }
         }
+
+        MenuBarExtra("TODO", systemImage: "checklist") {
+            MenuBarQuickCaptureView(store: store)
+        }
+        .menuBarExtraStyle(.window)
+    }
+}
+
+private struct MenuBarQuickCaptureView: View {
+    @Bindable var store: NavigatorStore
+    @State private var title: String = ""
+    @State private var selectedListID: String = TaskListItem.defaultID
+    @State private var dueToday: Bool = true
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("快速记录 TODO")
+                    .font(.system(size: 13, weight: .semibold))
+                Spacer()
+                Text("今日待办 \(store.todayCount)")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+
+            TextField("输入标题（支持 #标签、!1-!3、今天/明天 18:00）", text: $title)
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 13))
+                .focused($focused)
+                .onSubmit { saveQuickTask() }
+
+            HStack(spacing: 8) {
+                Picker("", selection: $selectedListID) {
+                    ForEach(store.liveLists) { list in
+                        Text(list.name).tag(list.id)
+                    }
+                }
+                .labelsHidden()
+                .frame(maxWidth: 120)
+
+                Toggle("今天", isOn: $dueToday)
+                    .toggleStyle(.checkbox)
+                    .font(.system(size: 12))
+
+                Spacer()
+
+                Button("添加") { saveQuickTask() }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+
+            Divider()
+
+            HStack {
+                Button("打开主窗口") {
+                    NSApp.activate(ignoringOtherApps: true)
+                    for win in NSApp.windows where win.canBecomeMain {
+                        win.makeKeyAndOrderFront(nil)
+                        break
+                    }
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 12))
+                .foregroundStyle(NavTheme.accentBlue)
+                Spacer()
+            }
+        }
+        .padding(12)
+        .frame(width: 310)
+        .onAppear {
+            if let first = store.liveLists.first, !store.liveLists.contains(where: { $0.id == selectedListID }) {
+                selectedListID = first.id
+            }
+            focused = true
+        }
+    }
+
+    private func saveQuickTask() {
+        let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        let due = dueToday ? DateHelper.presetDate(daysOffset: 0, hour: 18) : nil
+        let saved = store.createInlineTask(in: selectedListID, title: clean, dueAt: due)
+        store.applyQuickSyntaxIfNeeded(id: saved.id)
+        store.endEditing(keepSelection: false)
+        title = ""
     }
 }
 
@@ -176,6 +264,13 @@ struct ContentView: View {
                 return event
             }
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            if flags == .command && event.charactersIgnoringModifiers?.lowercased() == "z" {
+                if store.undoBanner != nil {
+                    store.triggerUndo()
+                    return nil
+                }
+                return event
+            }
             let forbiddenModifiers: NSEvent.ModifierFlags = [.command, .control, .option, .shift]
             if !flags.intersection(forbiddenModifiers).isEmpty {
                 return event
@@ -187,17 +282,30 @@ struct ContentView: View {
             case 125: // Down arrow
                 store.moveSelection(by: 1)
                 return nil
+            case 49: // Space -> toggle complete on selected task (with delay animation)
+                if let id = store.selectedTaskID {
+                    store.toggleCompleteAnimated(id: id)
+                    return nil
+                }
             case 36: // Return -> focus title of selected task
                 if let id = store.selectedTaskID {
                     store.beginEditing(id, field: .title)
                     return nil
                 }
-            case 53: // Escape -> clear selection
+            case 53: // Escape -> clear selection / multi-select
+                if !store.selectedTaskIDs.isEmpty {
+                    store.clearMultiSelect()
+                    return nil
+                }
                 if store.selectedTaskID != nil {
                     store.selectTask(nil)
                     return nil
                 }
-            case 51: // Delete / Backspace -> delete selected task (with Undo)
+            case 51: // Delete / Backspace -> delete selected task(s) (with Undo)
+                if store.selectedTaskIDs.count > 1 {
+                    store.batchDelete()
+                    return nil
+                }
                 if let id = store.selectedTaskID {
                     store.deleteTask(id: id)
                     return nil
@@ -216,10 +324,88 @@ struct ContentView: View {
         VStack(spacing: 0) {
             // Top header area (clicking empty header area ends inline editing)
             VStack(spacing: 0) {
-                // Compact top-right "+" button bar
-                HStack {
+                // Compact top-right Sort/Filter + "+" button bar
+                HStack(spacing: 6) {
+                    if store.selectedTaskIDs.count > 1 {
+                        HStack(spacing: 8) {
+                            Text("已选 \(store.selectedTaskIDs.count) 项")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(NavTheme.accentBlue)
+                            Button("改到明天") {
+                                store.batchSetDue(DateHelper.presetDate(daysOffset: 1, hour: 18))
+                            }
+                            .controlSize(.mini)
+                            Menu("移动到…") {
+                                ForEach(store.liveLists) { list in
+                                    Button(list.name) { store.batchMoveToList(list.id) }
+                                }
+                            }
+                            .controlSize(.mini)
+                            Button("删除", role: .destructive) {
+                                store.batchDelete()
+                            }
+                            .controlSize(.mini)
+                            Button("取消") { store.clearMultiSelect() }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(NavTheme.accentBlue.opacity(0.09), in: Capsule())
+                    }
+
                     Spacer()
+
                     if !store.isSearching && store.section != .completed {
+                        Menu {
+                            Section("排序方式") {
+                                ForEach(TaskSortOrder.allCases) { order in
+                                    Button {
+                                        store.sortOrder = order
+                                    } label: {
+                                        if store.sortOrder == order {
+                                            Label(order.label, systemImage: "checkmark")
+                                        } else {
+                                            Text(order.label)
+                                        }
+                                    }
+                                }
+                            }
+                            Divider()
+                            Section("优先级筛选") {
+                                Button {
+                                    store.priorityFilter = nil
+                                } label: {
+                                    if store.priorityFilter == nil {
+                                        Label("全部优先级", systemImage: "checkmark")
+                                    } else {
+                                        Text("全部优先级")
+                                    }
+                                }
+                                ForEach([TaskPriority.high, .medium, .low]) { p in
+                                    Button {
+                                        store.priorityFilter = p
+                                    } label: {
+                                        if store.priorityFilter == p {
+                                            Label("仅\(p.label)优先级 (\(p.bangPrefix))", systemImage: "checkmark")
+                                        } else {
+                                            Text("仅\(p.label)优先级 (\(p.bangPrefix))")
+                                        }
+                                    }
+                                }
+                            }
+                        } label: {
+                            Image(systemName: store.sortOrder == .manual && store.priorityFilter == nil ? "arrow.up.arrow.down" : "line.3.horizontal.decrease.circle.fill")
+                                .font(.system(size: 13))
+                                .foregroundStyle(store.sortOrder == .manual && store.priorityFilter == nil ? .secondary : NavTheme.accentBlue)
+                                .frame(width: 24, height: 24)
+                                .contentShape(Rectangle())
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        .help("排序与筛选")
+
                         Button {
                             _ = store.createInlineTask()
                         } label: {
@@ -503,19 +689,46 @@ struct ContentView: View {
 
     @ViewBuilder
     private func flatStream(tasks: [TaskItem], listID: String?, accent: Color, showListBadge: Bool) -> some View {
-        ForEach(store.orderedHierarchy(from: tasks, includeCompletedChildren: store.showCompletedInSection)) { row in
-            TaskRowView(
-                task: row.task,
-                store: store,
-                accentTint: listID == nil ? store.list(for: row.task.effectiveListID).swiftUIColor : accent,
-                showListBadge: showListBadge,
-                isSubtask: row.isSubtask,
-                childCount: row.childCount
-            )
-            .id(row.id)
+        let rows = store.orderedHierarchy(from: tasks, includeCompletedChildren: store.showCompletedInSection)
+        if rows.isEmpty {
+            VStack(spacing: 6) {
+                Image(systemName: store.section == .today ? "checkmark.circle" : "tray")
+                    .font(.system(size: 24, weight: .light))
+                    .foregroundStyle(.tertiary)
+                Text(emptyStateText)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.tertiary)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 42)
+            .padding(.bottom, 16)
+        } else {
+            ForEach(rows) { row in
+                TaskRowView(
+                    task: row.task,
+                    store: store,
+                    accentTint: listID == nil ? store.list(for: row.task.effectiveListID).swiftUIColor : accent,
+                    showListBadge: showListBadge,
+                    isSubtask: row.isSubtask,
+                    childCount: row.childCount
+                )
+                .id(row.id)
+            }
         }
         PhantomTaskRow {
             _ = store.createInlineTask(in: listID)
+        }
+    }
+
+    private var emptyStateText: String {
+        if store.priorityFilter != nil {
+            return "当前筛选条件下暂无提醒事项"
+        }
+        switch store.section {
+        case .today: return "今天的事项已全部完成"
+        case .flagged: return "暂无标旗提醒事项"
+        case .allTags, .tag: return "该标签下暂无提醒事项"
+        default: return "暂无提醒事项，点击下方虚线圆圈快速添加"
         }
     }
 

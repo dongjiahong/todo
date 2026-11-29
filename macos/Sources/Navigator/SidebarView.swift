@@ -146,6 +146,12 @@ struct SidebarView: View {
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
+                                .dropDestination(for: String.self) { droppedIDs, _ in
+                                    for tid in droppedIDs {
+                                        store.moveTaskToList(id: tid, listID: list.id)
+                                    }
+                                    return !droppedIDs.isEmpty
+                                }
                                 .contextMenu {
                                     Button("编辑列表…") {
                                         store.editingList = list

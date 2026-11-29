@@ -112,6 +112,10 @@ struct SettingsView: View {
             Section("快捷键") {
                 shortcutRow("快速新建提醒", keys: "⌘ N")
                 shortcutRow("新建列表", keys: "⌘ L")
+                shortcutRow("选中项勾选完成", keys: "Space")
+                shortcutRow("编辑标题切到备注", keys: "Tab")
+                shortcutRow("撤销最近操作", keys: "⌘ Z")
+                shortcutRow("缩进 / 减少缩进子任务", keys: "⌘ ] / ⌘ [")
                 shortcutRow("粘贴图片到当前提醒", keys: "⇧ ⌘ V")
                 shortcutRow("聚焦全局搜索", keys: "⌘ F")
                 shortcutRow("打开命令面板", keys: "⌘ K")
@@ -448,6 +452,32 @@ struct SettingsView: View {
                     Button("导入") {
                         if let raw = NSPasteboard.general.string(forType: .string), !raw.isEmpty {
                             store.importJSON(raw)
+                        }
+                    }
+                }
+            }
+
+            Section("每日自动快照（最近 7 天）") {
+                let snapshots = store.listSnapshots()
+                if snapshots.isEmpty {
+                    Text("暂无每日快照，应用每日启动时会自动备份到本地。")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(snapshots) { snap in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(snap.dateLabel)
+                                    .font(.system(size: 12.5, weight: .medium))
+                                Text("\(snap.name) · \(snap.sizeText)")
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button("恢复") {
+                                store.restoreSnapshot(snap)
+                            }
+                            .controlSize(.small)
                         }
                     }
                 }

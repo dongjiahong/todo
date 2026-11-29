@@ -3,16 +3,20 @@ package com.lele.navigator.ui
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.Patterns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -24,6 +28,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -32,18 +37,22 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.lele.navigator.model.DateUtils
 import com.lele.navigator.model.ListStyle
 import com.lele.navigator.model.TagColors
+import com.lele.navigator.model.TaskDisplayRow
 import com.lele.navigator.model.TaskItem
 import com.lele.navigator.ui.components.MiniProgressRing
 import com.lele.navigator.ui.components.ThingsCheckbox
@@ -61,12 +70,15 @@ fun TaskListScreen(
     route: NavRoute,
     state: NavigatorUiState,
     vm: NavigatorViewModel,
-    onBackToLists: () -> Unit,
+    onOpenDrawer: () -> Unit,
+    onNavigate: (NavRoute) -> Unit,
     onOpenInspector: (String) -> Unit
 ) {
     val c = ThingsTheme.colors
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
     var showCompleted by remember(route) { mutableStateOf(false) }
+    var showSortMenu by remember { mutableStateOf(false) }
     var dueSheetTaskId by remember { mutableStateOf<String?>(null) }
     var tagSheetTaskId by remember { mutableStateOf<String?>(null) }
     var photoTargetTaskId by remember { mutableStateOf<String?>(null) }
@@ -86,6 +98,13 @@ fun TaskListScreen(
         }
     }
 
+    fun dismissEditing() {
+        if (state.editingTaskId != null) {
+            vm.setEditingTask(null)
+            focusManager.clearFocus()
+        }
+    }
+
     val (pageTitle, titleColor) = when (route) {
         NavRoute.Today -> "今天" to c.accentBlue
         NavRoute.Scheduled -> "计划" to c.upcomingCoral
@@ -101,7 +120,19 @@ fun TaskListScreen(
             val t = state.liveTags.firstOrNull { it.id == route.tagId }
             "#${t?.label ?: "标签"}" to (t?.let { TagColors.colorFor(it.hue) } ?: c.accentBlue)
         }
-        NavRoute.Overview -> "" to c.inkPrimary
+        NavRoute.Overview -> "全部" to c.inkPrimary
+    }
+
+    val headerRemainingCount: Int? = when (route) {
+        NavRoute.Today -> state.todayTasks.size
+        NavRoute.Scheduled -> state.scheduledTasks.size
+        NavRoute.All -> state.allActiveTasks.size
+        NavRoute.Flagged -> state.flaggedTasks.size
+        NavRoute.Completed -> null
+        is NavRoute.CustomList -> state.activeTasksInList(route.listId).size
+        NavRoute.AllTags -> state.allTaggedActiveTasks().size
+        is NavRoute.Tag -> state.activeTasksForTag(route.tagId).size
+        NavRoute.Overview -> state.allActiveTasks.size
     }
 
     val completedForSection = remember(route, state.tasks) {
@@ -113,20 +144,23 @@ fun TaskListScreen(
             is NavRoute.CustomList -> state.completedTasksInList(route.listId)
             NavRoute.AllTags -> state.liveTasks.filter { it.isDone && it.tagIds.isNotEmpty() }
             is NavRoute.Tag -> state.liveTasks.filter { it.isDone && it.tagIds.contains(route.tagId) }
-            NavRoute.Overview -> emptyList()
+            NavRoute.Overview -> state.completedTasks
         }
     }
 
-    fun spawnInlineForRoute(listIdOverride: String? = null) {
+    fun spawnInlineForRoute(listIdOverride: String? = null, parentId: String? = null) {
         val targetList = listIdOverride ?: when (route) {
             is NavRoute.CustomList -> route.listId
             else -> state.liveLists.first().id
         }
-        val defaultDue = if (route == NavRoute.Today || route == NavRoute.Scheduled) DateUtils.presetDue(0, 18) else null
-        val defaultFlag = route == NavRoute.Flagged
-        val defaultTags = if (route is NavRoute.Tag) listOf(route.tagId) else emptyList()
+        val defaultDue = if (parentId == null && (route == NavRoute.Today || route == NavRoute.Scheduled)) {
+            DateUtils.presetDue(0, 18)
+        } else null
+        val defaultFlag = parentId == null && route == NavRoute.Flagged
+        val defaultTags = if (parentId == null && route is NavRoute.Tag) listOf(route.tagId) else emptyList()
         vm.createInlineTask(
             listId = targetList,
+            parentId = parentId,
             dueAt = defaultDue,
             flagged = defaultFlag,
             tagIds = defaultTags,
@@ -146,11 +180,15 @@ fun TaskListScreen(
             .statusBarsPadding()
             .imePadding()
     ) {
-        // Compact Top Navigation Bar
+        // Top Utility Bar: Drawer Trigger + Sort/Filter + Add/Done
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) { dismissEditing() }
                 .padding(horizontal = 8.dp, vertical = 3.dp)
         ) {
             Row(
@@ -158,20 +196,21 @@ fun TaskListScreen(
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
                     .clickable {
-                        vm.setEditingTask(null)
-                        onBackToLists()
+                        dismissEditing()
+                        onOpenDrawer()
                     }
-                    .padding(horizontal = 4.dp, vertical = 4.dp)
+                    .padding(horizontal = 6.dp, vertical = 5.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.ChevronLeft,
-                    contentDescription = "返回列表",
+                    imageVector = Icons.Rounded.Menu,
+                    contentDescription = "打开列表抽屉",
                     tint = c.accentBlue,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(21.dp)
                 )
+                Spacer(Modifier.width(4.dp))
                 Text(
                     text = "列表",
-                    fontSize = 15.sp,
+                    fontSize = 14.5.sp,
                     color = c.accentBlue,
                     fontWeight = FontWeight.Medium
                 )
@@ -187,10 +226,69 @@ fun TaskListScreen(
                     color = c.accentBlue,
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
-                        .clickable { vm.setEditingTask(null) }
+                        .clickable { dismissEditing() }
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                 )
             } else if (route != NavRoute.Completed) {
+                Box {
+                    val hasFilter = state.sortOrder != "manual" || state.priorityFilter != null
+                    IconButton(
+                        onClick = { showSortMenu = true },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SwapVert,
+                            contentDescription = "排序与筛选",
+                            tint = if (hasFilter) c.accentBlue else c.inkSecondary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showSortMenu,
+                        onDismissRequest = { showSortMenu = false }
+                    ) {
+                        listOf(
+                            "manual" to "手动排序",
+                            "dueDate" to "按截止日期",
+                            "priority" to "按优先级",
+                            "createdAt" to "按创建时间"
+                        ).forEach { (id, label) ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = if (state.sortOrder == id) "✓ $label" else label,
+                                        fontWeight = if (state.sortOrder == id) FontWeight.SemiBold else FontWeight.Normal
+                                    )
+                                },
+                                onClick = {
+                                    vm.setSortOrder(id)
+                                    showSortMenu = false
+                                }
+                            )
+                        }
+                        HorizontalDivider()
+                        listOf(
+                            null to "全部优先级",
+                            3 to "仅高优先级 (!!!)",
+                            2 to "仅中优先级 (!!)",
+                            1 to "仅低优先级 (!)"
+                        ).forEach { (prio, label) ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = if (state.priorityFilter == prio) "✓ $label" else label,
+                                        fontWeight = if (state.priorityFilter == prio) FontWeight.SemiBold else FontWeight.Normal
+                                    )
+                                },
+                                onClick = {
+                                    vm.setPriorityFilter(prio)
+                                    showSortMenu = false
+                                }
+                            )
+                        }
+                    }
+                }
+
                 IconButton(
                     onClick = { spawnInlineForRoute() },
                     modifier = Modifier.size(32.dp)
@@ -205,14 +303,80 @@ fun TaskListScreen(
             }
         }
 
-        // Compact Colored Title
-        Text(
-            text = pageTitle,
-            fontSize = 24.sp,
-            fontWeight = FontWeight.Bold,
-            color = titleColor,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
-        )
+        // Title + Remaining Uncompleted Count
+        Row(
+            verticalAlignment = Alignment.Bottom,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) { dismissEditing() }
+                .padding(horizontal = 16.dp, vertical = 2.dp)
+        ) {
+            Text(
+                text = pageTitle,
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Bold,
+                color = titleColor,
+                modifier = Modifier.weight(1f)
+            )
+            if (headerRemainingCount != null) {
+                Text(
+                    text = "$headerRemainingCount",
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = titleColor.copy(alpha = 0.8f)
+                )
+            }
+        }
+
+        // Compact Quick-Switch Pills Bar (今天 / 全部 / 计划 / 旗标)
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 14.dp, vertical = 6.dp)
+        ) {
+            QuickSwitchPill(
+                label = "今天",
+                count = state.todayTasks.size,
+                tint = c.accentBlue,
+                selected = route == NavRoute.Today
+            ) {
+                dismissEditing()
+                onNavigate(NavRoute.Today)
+            }
+            QuickSwitchPill(
+                label = "全部",
+                count = state.allActiveTasks.size,
+                tint = c.allDark,
+                selected = route == NavRoute.All
+            ) {
+                dismissEditing()
+                onNavigate(NavRoute.All)
+            }
+            QuickSwitchPill(
+                label = "计划",
+                count = state.scheduledTasks.size,
+                tint = c.upcomingCoral,
+                selected = route == NavRoute.Scheduled
+            ) {
+                dismissEditing()
+                onNavigate(NavRoute.Scheduled)
+            }
+            QuickSwitchPill(
+                label = "旗标",
+                count = state.flaggedTasks.size,
+                tint = c.todayGold,
+                selected = route == NavRoute.Flagged
+            ) {
+                dismissEditing()
+                onNavigate(NavRoute.Flagged)
+            }
+        }
 
         // Completed Counter Bar ("N 项完成 • 清除" | "显示 / 隐藏")
         if (completedForSection.isNotEmpty() || route == NavRoute.Completed) {
@@ -220,7 +384,7 @@ fun TaskListScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .padding(horizontal = 16.dp, vertical = 3.dp)
             ) {
                 Text(
                     text = "${completedForSection.size} 项完成",
@@ -262,14 +426,19 @@ fun TaskListScreen(
 
         // Main Scrollable Reminder Stream
         LazyColumn(
-            modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(bottom = 72.dp)
+            modifier = Modifier
+                .weight(1f)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) { dismissEditing() },
+            contentPadding = PaddingValues(bottom = 84.dp)
         ) {
             when (route) {
-                NavRoute.All -> {
+                NavRoute.All, NavRoute.Overview -> {
                     state.liveLists.forEach { list ->
                         val listTint = ListStyle.colorFor(list.color)
-                        val listTasks = state.activeTasksInList(list.id)
+                        val rows = state.orderedHierarchy(state.activeTasksInList(list.id), includeCompletedChildren = showCompleted)
                         item(key = "hdr_${list.id}") {
                             Text(
                                 text = list.name,
@@ -279,19 +448,20 @@ fun TaskListScreen(
                                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 11.dp, bottom = 2.dp)
                             )
                         }
-                        items(listTasks, key = { it.id }) { task ->
+                        items(rows, key = { it.task.id }) { row ->
                             ReminderRow(
-                                task = task,
+                                row = row,
                                 state = state,
                                 vm = vm,
                                 accentTint = listTint,
                                 showListBadge = false,
-                                onOpenDue = { dueSheetTaskId = task.id },
-                                onOpenTags = { tagSheetTaskId = task.id },
-                                onPickPhoto = { pickPhotoFor(task.id) },
+                                onOpenDue = { dueSheetTaskId = row.task.id },
+                                onOpenTags = { tagSheetTaskId = row.task.id },
+                                onPickPhoto = { pickPhotoFor(row.task.id) },
                                 onPreviewImage = { previewImagePath = it },
-                                onOpenInspector = { onOpenInspector(task.id) },
-                                onReturnKey = { spawnInlineForRoute(list.id) }
+                                onOpenInspector = { onOpenInspector(row.task.id) },
+                                onAddSubtask = { spawnInlineForRoute(list.id, parentId = row.task.id) },
+                                onReturnKey = { spawnInlineForRoute(list.id, parentId = row.task.effectiveParentId) }
                             )
                         }
                         item(key = "phantom_${list.id}") {
@@ -304,31 +474,39 @@ fun TaskListScreen(
                 NavRoute.Scheduled -> {
                     val items = state.scheduledTasks
                     val grouped = items.groupBy { DateUtils.upcomingGroupLabel(it.dueAt) }
-                    grouped.forEach { (dayLabel, dayTasks) ->
-                        item(key = "sched_$dayLabel") {
-                            Text(
-                                text = dayLabel,
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (dayLabel == "已逾期") c.danger else c.inkPrimary,
-                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 2.dp)
-                            )
+                    if (grouped.isEmpty()) {
+                        item(key = "empty_sched") {
+                            EmptyStreamHint("暂无已安排日期的提醒事项")
                         }
-                        items(dayTasks, key = { it.id }) { task ->
-                            val tint = ListStyle.colorFor(state.listFor(task.effectiveListId).color)
-                            ReminderRow(
-                                task = task,
-                                state = state,
-                                vm = vm,
-                                accentTint = tint,
-                                showListBadge = true,
-                                onOpenDue = { dueSheetTaskId = task.id },
-                                onOpenTags = { tagSheetTaskId = task.id },
-                                onPickPhoto = { pickPhotoFor(task.id) },
-                                onPreviewImage = { previewImagePath = it },
-                                onOpenInspector = { onOpenInspector(task.id) },
-                                onReturnKey = { spawnInlineForRoute() }
-                            )
+                    } else {
+                        grouped.forEach { (dayLabel, dayTasks) ->
+                            item(key = "sched_$dayLabel") {
+                                Text(
+                                    text = dayLabel,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (dayLabel == "已逾期") c.danger else c.inkPrimary,
+                                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 2.dp)
+                                )
+                            }
+                            val rows = state.orderedHierarchy(dayTasks, includeCompletedChildren = showCompleted)
+                            items(rows, key = { it.task.id }) { row ->
+                                val tint = ListStyle.colorFor(state.listFor(row.task.effectiveListId).color)
+                                ReminderRow(
+                                    row = row,
+                                    state = state,
+                                    vm = vm,
+                                    accentTint = tint,
+                                    showListBadge = true,
+                                    onOpenDue = { dueSheetTaskId = row.task.id },
+                                    onOpenTags = { tagSheetTaskId = row.task.id },
+                                    onPickPhoto = { pickPhotoFor(row.task.id) },
+                                    onPreviewImage = { previewImagePath = it },
+                                    onOpenInspector = { onOpenInspector(row.task.id) },
+                                    onAddSubtask = { spawnInlineForRoute(row.task.effectiveListId, parentId = row.task.id) },
+                                    onReturnKey = { spawnInlineForRoute(parentId = row.task.effectiveParentId) }
+                                )
+                            }
                         }
                     }
                     item(key = "phantom_sched") {
@@ -339,15 +517,8 @@ fun TaskListScreen(
                 NavRoute.Completed -> {
                     val grouped = state.completedTasks.groupBy { DateUtils.logbookDay(it.completedAt) }
                     if (grouped.isEmpty()) {
-                        item {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 56.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text("暂无已完成的提醒事项", color = c.inkTertiary, fontSize = 13.5.sp)
-                            }
+                        item(key = "empty_done") {
+                            EmptyStreamHint("暂无已完成的提醒事项")
                         }
                     } else {
                         grouped.forEach { (dayLabel, dayTasks) ->
@@ -360,19 +531,21 @@ fun TaskListScreen(
                                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 2.dp)
                                 )
                             }
-                            items(dayTasks, key = { it.id }) { task ->
-                                val tint = ListStyle.colorFor(state.listFor(task.effectiveListId).color)
+                            val rows = state.orderedHierarchy(dayTasks)
+                            items(rows, key = { it.task.id }) { row ->
+                                val tint = ListStyle.colorFor(state.listFor(row.task.effectiveListId).color)
                                 ReminderRow(
-                                    task = task,
+                                    row = row,
                                     state = state,
                                     vm = vm,
                                     accentTint = tint,
                                     showListBadge = true,
-                                    onOpenDue = { dueSheetTaskId = task.id },
-                                    onOpenTags = { tagSheetTaskId = task.id },
-                                    onPickPhoto = { pickPhotoFor(task.id) },
+                                    onOpenDue = { dueSheetTaskId = row.task.id },
+                                    onOpenTags = { tagSheetTaskId = row.task.id },
+                                    onPickPhoto = { pickPhotoFor(row.task.id) },
                                     onPreviewImage = { previewImagePath = it },
-                                    onOpenInspector = { onOpenInspector(task.id) },
+                                    onOpenInspector = { onOpenInspector(row.task.id) },
+                                    onAddSubtask = {},
                                     onReturnKey = {}
                                 )
                             }
@@ -390,21 +563,35 @@ fun TaskListScreen(
                         else -> emptyList()
                     }
                     val showBadge = route !is NavRoute.CustomList
-                    items(activeTasks, key = { it.id }) { task ->
-                        val tint = ListStyle.colorFor(state.listFor(task.effectiveListId).color)
-                        ReminderRow(
-                            task = task,
-                            state = state,
-                            vm = vm,
-                            accentTint = tint,
-                            showListBadge = showBadge,
-                            onOpenDue = { dueSheetTaskId = task.id },
-                            onOpenTags = { tagSheetTaskId = task.id },
-                            onPickPhoto = { pickPhotoFor(task.id) },
-                            onPreviewImage = { previewImagePath = it },
-                            onOpenInspector = { onOpenInspector(task.id) },
-                            onReturnKey = { spawnInlineForRoute() }
-                        )
+                    val rows = state.orderedHierarchy(activeTasks, includeCompletedChildren = showCompleted)
+                    if (rows.isEmpty()) {
+                        item(key = "empty_flat") {
+                            val msg = when {
+                                state.priorityFilter != null -> "当前优先级筛选下暂无提醒事项"
+                                route == NavRoute.Today -> "今天的事项已全部完成"
+                                route == NavRoute.Flagged -> "暂无标旗提醒事项"
+                                else -> "暂无提醒事项，点击下方快速新建"
+                            }
+                            EmptyStreamHint(msg)
+                        }
+                    } else {
+                        items(rows, key = { it.task.id }) { row ->
+                            val tint = ListStyle.colorFor(state.listFor(row.task.effectiveListId).color)
+                            ReminderRow(
+                                row = row,
+                                state = state,
+                                vm = vm,
+                                accentTint = tint,
+                                showListBadge = showBadge,
+                                onOpenDue = { dueSheetTaskId = row.task.id },
+                                onOpenTags = { tagSheetTaskId = row.task.id },
+                                onPickPhoto = { pickPhotoFor(row.task.id) },
+                                onPreviewImage = { previewImagePath = it },
+                                onOpenInspector = { onOpenInspector(row.task.id) },
+                                onAddSubtask = { spawnInlineForRoute(row.task.effectiveListId, parentId = row.task.id) },
+                                onReturnKey = { spawnInlineForRoute(parentId = row.task.effectiveParentId) }
+                            )
+                        }
                     }
                     item(key = "phantom_flat") {
                         PhantomRow(onClick = { spawnInlineForRoute() })
@@ -422,19 +609,21 @@ fun TaskListScreen(
                         modifier = Modifier.padding(start = 16.dp, top = 14.dp, bottom = 2.dp)
                     )
                 }
-                items(completedForSection, key = { "done_${it.id}" }) { task ->
-                    val tint = ListStyle.colorFor(state.listFor(task.effectiveListId).color)
+                val doneRows = state.orderedHierarchy(completedForSection)
+                items(doneRows, key = { "done_${it.task.id}" }) { row ->
+                    val tint = ListStyle.colorFor(state.listFor(row.task.effectiveListId).color)
                     ReminderRow(
-                        task = task,
+                        row = row,
                         state = state,
                         vm = vm,
                         accentTint = tint,
                         showListBadge = route !is NavRoute.CustomList,
-                        onOpenDue = { dueSheetTaskId = task.id },
-                        onOpenTags = { tagSheetTaskId = task.id },
-                        onPickPhoto = { pickPhotoFor(task.id) },
+                        onOpenDue = { dueSheetTaskId = row.task.id },
+                        onOpenTags = { tagSheetTaskId = row.task.id },
+                        onPickPhoto = { pickPhotoFor(row.task.id) },
                         onPreviewImage = { previewImagePath = it },
-                        onOpenInspector = { onOpenInspector(task.id) },
+                        onOpenInspector = { onOpenInspector(row.task.id) },
+                        onAddSubtask = {},
                         onReturnKey = {}
                     )
                 }
@@ -482,7 +671,7 @@ fun TaskListScreen(
                 ) {
                     Text("选择标签", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = c.inkPrimary)
                     if (state.liveTags.isEmpty()) {
-                        Text("暂无标签，可在首页标签栏添加", fontSize = 13.sp, color = c.inkTertiary)
+                        Text("暂无标签，可在左侧抽屉标签栏添加", fontSize = 13.sp, color = c.inkTertiary)
                     } else {
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(7.dp),
@@ -520,10 +709,56 @@ fun TaskListScreen(
     }
 }
 
+@Composable
+private fun QuickSwitchPill(
+    label: String,
+    count: Int,
+    tint: Color,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val c = ThingsTheme.colors
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        modifier = Modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (selected) tint else c.subtleFill)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 11.dp, vertical = 5.5.dp)
+    ) {
+        Text(
+            text = label,
+            fontSize = 12.5.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (selected) Color.White else c.inkPrimary
+        )
+        Text(
+            text = "$count",
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Medium,
+            color = if (selected) Color.White.copy(alpha = 0.88f) else c.inkSecondary
+        )
+    }
+}
+
+@Composable
+private fun EmptyStreamHint(text: String) {
+    val c = ThingsTheme.colors
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 42.dp, bottom = 14.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(text, color = c.inkTertiary, fontSize = 13.5.sp)
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun ReminderRow(
-    task: TaskItem,
+    row: TaskDisplayRow,
     state: NavigatorUiState,
     vm: NavigatorViewModel,
     accentTint: Color,
@@ -533,8 +768,14 @@ private fun ReminderRow(
     onPickPhoto: () -> Unit,
     onPreviewImage: (String) -> Unit,
     onOpenInspector: () -> Unit,
+    onAddSubtask: () -> Unit,
     onReturnKey: () -> Unit
 ) {
+    val task = row.task
+    val isSubtask = row.isSubtask
+    val childCount = row.childCount
+    val isCollapsed = state.collapsedParentIds.contains(task.id)
+    val isCompleting = state.completingTaskIds.contains(task.id)
     val c = ThingsTheme.colors
     val context = LocalContext.current
     val isEditing = state.editingTaskId == task.id
@@ -546,7 +787,7 @@ private fun ReminderRow(
         confirmValueChange = { value ->
             when (value) {
                 SwipeToDismissBoxValue.StartToEnd -> {
-                    vm.toggleComplete(task.id)
+                    vm.toggleCompleteAnimated(task.id)
                     false
                 }
                 SwipeToDismissBoxValue.EndToStart -> {
@@ -589,18 +830,19 @@ private fun ReminderRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(c.listBackground)
+                .alpha(if (isCompleting) 0.42f else 1f)
                 .clickable(enabled = !isEditing) { vm.setEditingTask(task.id) }
         ) {
             Row(
                 verticalAlignment = Alignment.Top,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 10.dp, end = 12.dp, top = 5.dp, bottom = 5.dp)
+                    .padding(start = if (isSubtask) 36.dp else 10.dp, end = 12.dp, top = 5.dp, bottom = 5.dp)
             ) {
                 ThingsCheckbox(
-                    checked = task.isDone,
+                    checked = task.isDone || isCompleting,
                     tint = accentTint,
-                    onCheckedChange = { vm.toggleComplete(task.id) }
+                    onCheckedChange = { vm.toggleCompleteAnimated(task.id) }
                 )
 
                 Column(
@@ -649,6 +891,7 @@ private fun ReminderRow(
                                     if (draftTitle.isBlank()) {
                                         vm.setEditingTask(null)
                                     } else {
+                                        vm.applyQuickSyntaxIfNeeded(task.id)
                                         onReturnKey()
                                     }
                                 }),
@@ -657,14 +900,13 @@ private fun ReminderRow(
                                     .focusRequester(focusRequester),
                                 decorationBox = { inner ->
                                     if (draftTitle.isEmpty()) {
-                                        Text("新提醒事项", color = c.inkTertiary, fontSize = 14.5.sp)
+                                        Text("新提醒事项（支持 #标签 !1-3 明天）", color = c.inkTertiary, fontSize = 14.sp)
                                     }
                                     inner()
                                 }
                             )
                         }
 
-                        // Multi-line Notes field
                         BasicTextField(
                             value = draftNotes,
                             onValueChange = { valNext ->
@@ -686,7 +928,6 @@ private fun ReminderRow(
                             }
                         )
 
-                        // Inline Image Thumbnails right inside the notes area
                         if (task.attachments.isNotEmpty()) {
                             InlineThumbnailsRow(
                                 attachments = task.attachments,
@@ -697,7 +938,6 @@ private fun ReminderRow(
                             )
                         }
 
-                        // Inline Quick Action Chips ([添加日期] [#] [旗标] [图片])
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                             verticalArrangement = Arrangement.spacedBy(5.dp),
@@ -735,9 +975,32 @@ private fun ReminderRow(
                                 icon = Icons.Rounded.Image,
                                 onClick = onPickPhoto
                             )
+                            if (!isSubtask && !task.isDone) {
+                                ThingsPill(
+                                    text = "+ 子任务",
+                                    textColor = c.inkSecondary,
+                                    backgroundColor = c.subtleFill,
+                                    onClick = onAddSubtask
+                                )
+                            }
+                            if (vm.canIndentTask(task.id)) {
+                                ThingsPill(
+                                    text = "缩进",
+                                    textColor = c.inkSecondary,
+                                    backgroundColor = c.subtleFill,
+                                    onClick = { vm.indentTask(task.id) }
+                                )
+                            }
+                            if (vm.canOutdentTask(task.id)) {
+                                ThingsPill(
+                                    text = "取消缩进",
+                                    textColor = c.inkSecondary,
+                                    backgroundColor = c.subtleFill,
+                                    onClick = { vm.outdentTask(task.id) }
+                                )
+                            }
                         }
                     } else {
-                        // Compact Read-only Row
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (task.priorityPrefix.isNotEmpty()) {
                                 Text(
@@ -751,23 +1014,19 @@ private fun ReminderRow(
                                 text = task.title.ifBlank { "未命名提醒" },
                                 fontSize = 14.5.sp,
                                 lineHeight = 19.sp,
-                                color = if (task.isDone) c.inkSecondary else c.inkPrimary,
-                                textDecoration = if (task.isDone) TextDecoration.LineThrough else TextDecoration.None
+                                color = if (task.isDone || isCompleting) c.inkSecondary else c.inkPrimary,
+                                textDecoration = if (task.isDone || isCompleting) TextDecoration.LineThrough else TextDecoration.None
                             )
                         }
 
                         if (task.notes.isNotBlank()) {
-                            Text(
+                            InlineLinkedNotesText(
                                 text = task.notes.trim(),
-                                fontSize = 12.5.sp,
-                                lineHeight = 17.sp,
-                                color = c.inkSecondary,
-                                maxLines = 4,
-                                overflow = TextOverflow.Ellipsis
+                                secondaryColor = c.inkSecondary,
+                                linkColor = c.accentBlue
                             )
                         }
 
-                        // Inline Image Thumbnails directly visible below notes — 1 tap to view!
                         if (task.attachments.isNotEmpty()) {
                             InlineThumbnailsRow(
                                 attachments = task.attachments,
@@ -795,7 +1054,10 @@ private fun ReminderRow(
                         }
 
                         val dueInfo = DateUtils.dueLabel(task.dueAt, task.isDone)
-                        val hasMeta = dueInfo != null || taskTags.isNotEmpty() || task.checklistTotal > 0 || showListBadge
+                        val treeProgress = if (isSubtask) 0 to 0 else state.subtaskProgress(task.id)
+                        val progressDone = if (treeProgress.second > 0) treeProgress.first else task.checklistDone
+                        val progressTotal = if (treeProgress.second > 0) treeProgress.second else task.checklistTotal
+                        val hasMeta = dueInfo != null || taskTags.isNotEmpty() || progressTotal > 0 || showListBadge
                         if (hasMeta) {
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(7.dp),
@@ -854,14 +1116,14 @@ private fun ReminderRow(
                                     )
                                 }
 
-                                if (task.checklistTotal > 0) {
+                                if (progressTotal > 0) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(3.dp)
                                     ) {
-                                        MiniProgressRing(done = task.checklistDone, total = task.checklistTotal)
+                                        MiniProgressRing(done = progressDone, total = progressTotal)
                                         Text(
-                                            text = "${task.checklistDone}/${task.checklistTotal}",
+                                            text = "$progressDone/$progressTotal",
                                             fontSize = 11.sp,
                                             color = c.inkSecondary
                                         )
@@ -872,7 +1134,7 @@ private fun ReminderRow(
                     }
                 }
 
-                // Right side: Flag icon + Compact (i) Inspector Button
+                // Right side: Flag icon + (i) Inspector Button + Subtask Collapse Chevron
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -897,11 +1159,71 @@ private fun ReminderRow(
                             modifier = Modifier.size(18.dp)
                         )
                     }
+                    if (childCount > 0) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { vm.toggleCollapse(task.id) }
+                                .padding(horizontal = 3.dp, vertical = 2.dp)
+                        ) {
+                            if (isCollapsed) {
+                                Text("$childCount", fontSize = 11.5.sp, color = c.inkSecondary)
+                            }
+                            Icon(
+                                imageVector = if (isCollapsed) Icons.Rounded.ChevronRight else Icons.Rounded.ExpandMore,
+                                contentDescription = if (isCollapsed) "展开子任务" else "折叠子任务",
+                                tint = accentTint,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                    }
                 }
             }
-            ThingsDivider(insetStart = 46.dp)
+            ThingsDivider(insetStart = if (isSubtask) 72.dp else 46.dp)
         }
     }
+}
+
+@Composable
+private fun InlineLinkedNotesText(
+    text: String,
+    secondaryColor: Color,
+    linkColor: Color
+) {
+    val annotated = remember(text, linkColor) {
+        buildAnnotatedString {
+            append(text)
+            val matcher = Patterns.WEB_URL.matcher(text)
+            while (matcher.find()) {
+                val start = matcher.start()
+                val end = matcher.end()
+                val raw = text.substring(start, end)
+                val targetUrl = if (raw.contains("://")) raw else "https://$raw"
+                addLink(
+                    url = LinkAnnotation.Url(
+                        url = targetUrl,
+                        styles = TextLinkStyles(
+                            style = SpanStyle(
+                                color = linkColor,
+                                textDecoration = TextDecoration.Underline
+                            )
+                        )
+                    ),
+                    start = start,
+                    end = end
+                )
+            }
+        }
+    }
+    Text(
+        text = annotated,
+        fontSize = 12.5.sp,
+        lineHeight = 17.sp,
+        color = secondaryColor,
+        maxLines = 4,
+        overflow = TextOverflow.Ellipsis
+    )
 }
 
 @Composable

@@ -925,6 +925,39 @@ fun SettingsSheet(
                     .background(c.elevatedSurface)
                     .padding(14.dp)
             ) {
+                Text("默认启动主页", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.inkPrimary)
+                Text("打开应用及按返回键退回时默认停留的任务页面", fontSize = 11.5.sp, color = c.inkSecondary)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    listOf("today" to "今天", "all" to "全部").forEach { (id, label) ->
+                        val selected = state.defaultHomePage == id
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(if (selected) c.accentBlueSoft else c.cardSurface)
+                                .clickable { vm.setDefaultHomePage(id) }
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 13.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (selected) c.accentBlue else c.inkSecondary
+                            )
+                        }
+                    }
+                }
+            }
+
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(c.elevatedSurface)
+                    .padding(14.dp)
+            ) {
                 Text("外观主题", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.inkPrimary)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     listOf("system" to "跟随系统", "light" to "浅色", "dark" to "深色").forEach { (id, label) ->
@@ -1076,6 +1109,47 @@ fun SettingsSheet(
                     modifier = Modifier.weight(1f).height(44.dp)
                 ) {
                     Text("导入剪贴板 JSON", fontSize = 13.sp, color = c.inkPrimary)
+                }
+            }
+
+            val snapshots = remember(state.tasks.size) { vm.listSnapshots() }
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(c.elevatedSurface)
+                    .padding(14.dp)
+            ) {
+                Text("每日自动快照（最近 7 天）", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.inkPrimary)
+                if (snapshots.isEmpty()) {
+                    Text("暂无本地快照，应用每日启动时会自动备份。", fontSize = 12.sp, color = c.inkSecondary)
+                } else {
+                    snapshots.forEach { snap ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(snap.dateLabel, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = c.inkPrimary)
+                                Text("${snap.name} · ${snap.sizeText}", fontSize = 11.5.sp, color = c.inkSecondary)
+                            }
+                            Text(
+                                text = "恢复",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = c.accentBlue,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(c.accentBlueSoft)
+                                    .clickable {
+                                        vm.restoreSnapshot(snap)
+                                        onDismiss()
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
                 }
             }
 

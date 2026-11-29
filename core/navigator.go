@@ -156,6 +156,35 @@ func (e *Engine) CompleteTask(taskID string, done bool) (string, error) {
 		}
 		next.Normalize()
 		toSave = append(toSave, next)
+
+		// Also clone tree subtasks (parentId == target.ID) for the next repeating occurrence.
+		if state, loadErr := e.store.LoadAll(); loadErr == nil {
+			for _, child := range state.Tasks {
+				if child.Deleted || child.ParentID != target.ID {
+					continue
+				}
+				clonedChild := model.Task{
+					ID:         newID("t"),
+					Title:      child.Title,
+					Notes:      child.Notes,
+					Status:     model.StatusTodo,
+					ListID:     next.ListID,
+					ParentID:   next.ID,
+					Flagged:    child.Flagged,
+					Priority:   child.Priority,
+					URL:        child.URL,
+					Subtasks:   []model.Subtask{},
+					TagIDs:     append([]string(nil), child.TagIDs...),
+					DueAt:      "",
+					RepeatRule: model.RepeatNone,
+					Rank:       child.Rank,
+					CreatedAt:  now,
+					UpdatedAt:  now,
+				}
+				clonedChild.Normalize()
+				toSave = append(toSave, clonedChild)
+			}
+		}
 	}
 
 	saved, _, _, err := e.store.Upsert(toSave, nil, nil)

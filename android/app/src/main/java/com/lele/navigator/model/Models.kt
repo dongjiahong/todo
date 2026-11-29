@@ -57,6 +57,8 @@ data class TaskItem(
 ) {
     val isDone: Boolean get() = status == "done"
     val effectiveListId: String get() = listId.ifBlank { DEFAULT_LIST_ID }
+    val effectiveParentId: String? get() = parentId?.takeIf { it.isNotBlank() }
+    val isSubtask: Boolean get() = effectiveParentId != null
     val priorityPrefix: String
         get() = when (priority) {
             1 -> "!"
@@ -66,6 +68,88 @@ data class TaskItem(
         }
     val checklistDone: Int get() = subtasks.count { it.done }
     val checklistTotal: Int get() = subtasks.size
+}
+
+data class TaskDisplayRow(
+    val task: TaskItem,
+    val isSubtask: Boolean,
+    val childCount: Int
+)
+
+data class SnapshotInfo(
+    val name: String,
+    val dateLabel: String,
+    val sizeText: String,
+    val path: String
+)
+
+data class QuickParseResult(
+    val cleanTitle: String,
+    val matchedTagIds: List<String>,
+    val priority: Int?,
+    val dueAt: String?
+)
+
+object QuickTitleParser {
+    fun parse(raw: String, tags: List<TagItem>): QuickParseResult {
+        val tokens = raw.split(" ")
+        val kept = mutableListOf<String>()
+        val matchedTags = mutableListOf<String>()
+        var priority: Int? = null
+        var dueAt: String? = null
+        var i = 0
+        while (i < tokens.size) {
+            val tok = tokens[i]
+            if (tok.startsWith("#") && tok.length > 1) {
+                val name = tok.drop(1).lowercase()
+                val tag = tags.firstOrNull { it.label.lowercase() == name }
+                if (tag != null) {
+                    if (!matchedTags.contains(tag.id)) matchedTags.add(tag.id)
+                    i++
+                    continue
+                }
+            }
+            when (tok) {
+                "!3", "!!!" -> { priority = 3; i++; continue }
+                "!2", "!!" -> { priority = 2; i++; continue }
+                "!1" -> { priority = 1; i++; continue }
+            }
+            if (dueAt == null && (tok == "今天" || tok == "明天" || tok == "后天")) {
+                val offset = when (tok) {
+                    "今天" -> 0L
+                    "明天" -> 1L
+                    else -> 2L
+                }
+                var hour = 18
+                var minute = 0
+                var consumedNext = false
+                if (i + 1 < tokens.size) {
+                    val hm = parseTime(tokens[i + 1])
+                    if (hm != null) {
+                        hour = hm.first
+                        minute = hm.second
+                        consumedNext = true
+                    }
+                }
+                dueAt = DateUtils.presetDue(offset, hour, minute)
+                i += if (consumedNext) 2 else 1
+                continue
+            }
+            kept.add(tok)
+            i++
+        }
+        val clean = kept.joinToString(" ").trim().ifBlank { raw }
+        return QuickParseResult(clean, matchedTags, priority, dueAt)
+    }
+
+    private fun parseTime(tok: String): Pair<Int, Int>? {
+        val parts = tok.replace("：", ":").split(":")
+        if (parts.size != 2) return null
+        val h = parts[0].toIntOrNull() ?: return null
+        val m = parts[1].toIntOrNull() ?: return null
+        if (h !in 0..23 || m !in 0..59) return null
+        return h to m
+    }
 }
 
 @Serializable
