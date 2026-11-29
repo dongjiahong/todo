@@ -181,33 +181,45 @@ struct ContentView: View {
             mainDetailArea
                 .background(Color(nsColor: .textBackgroundColor))
         }
-        .overlay(alignment: .bottom) {
+        .overlay(alignment: .bottomTrailing) {
             if let undo = store.undoBanner {
-                HStack(spacing: 12) {
+                HStack(spacing: 8) {
                     Text(undo.message)
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.system(size: 11.5))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                     Button("撤销") {
                         store.triggerUndo()
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(NavTheme.accentBlue)
+                    .fixedSize()
                     Button {
                         store.dismissUndo()
                     } label: {
                         Image(systemName: "xmark")
-                            .font(.system(size: 11))
+                            .font(.system(size: 9.5, weight: .medium))
                     }
                     .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.tertiary)
+                    .fixedSize()
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .shadow(color: .black.opacity(0.14), radius: 10, y: 4)
-                .padding(.bottom, 18)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .frame(maxWidth: 260, alignment: .leading)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+                )
+                .shadow(color: .black.opacity(0.1), radius: 4, y: 2)
+                .padding(.trailing, 14)
+                .padding(.bottom, 12)
+                .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottomTrailing)))
             }
         }
+        .animation(.easeInOut(duration: 0.16), value: store.undoBanner)
         .sheet(isPresented: $store.showAddListSheet) {
             AddListSheet(store: store, editing: nil)
         }

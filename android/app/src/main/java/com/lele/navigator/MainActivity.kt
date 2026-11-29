@@ -199,41 +199,41 @@ fun NavigatorRoot(vm: NavigatorViewModel = viewModel()) {
             SnackbarHost(
                 hostState = snackbarHostState,
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
+                    .align(Alignment.BottomEnd)
                     .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 68.dp)
+                    .padding(end = 12.dp, bottom = 14.dp)
             ) { data ->
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(10.dp),
                     color = if (c.isDark) Color(0xFF2D323E) else Color(0xFF1F2430),
                     contentColor = Color.White,
-                    shadowElevation = 6.dp
+                    shadowElevation = 4.dp,
+                    modifier = Modifier.widthIn(max = 240.dp)
                 ) {
                     Row(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             text = data.visuals.message,
-                            fontSize = 14.sp,
+                            fontSize = 12.sp,
                             color = Color.White,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f, fill = false)
                         )
                         data.visuals.actionLabel?.let { label ->
-                            Spacer(Modifier.width(12.dp))
+                            Spacer(Modifier.width(8.dp))
                             Text(
                                 text = label,
-                                fontSize = 14.sp,
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = Color(0xFF66A3FF),
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(RoundedCornerShape(6.dp))
                                     .clickable { data.performAction() }
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    .padding(horizontal = 4.dp, vertical = 1.dp)
                             )
                         }
                     }
