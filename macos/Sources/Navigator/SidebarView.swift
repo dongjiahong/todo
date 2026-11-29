@@ -267,18 +267,26 @@ struct SidebarView: View {
             .padding(.vertical, 6)
         }
         .background(Color(nsColor: .windowBackgroundColor).opacity(0.6))
+        .contentShape(Rectangle())
+        .onTapGesture {
+            store.endEditing(keepSelection: true)
+            searchFocused = false
+        }
         .onChange(of: store.focusSearchTrigger) { _, _ in
             searchFocused = true
+        }
+        .onChange(of: searchFocused) { _, isFocused in
+            if isFocused {
+                store.endEditing(keepSelection: false)
+            }
         }
     }
 
     private func selectSection(_ next: NavSection) {
-        if let editingID = store.editingTaskID {
-            store.commitInlineEditIfEmpty(id: editingID)
-        }
-        store.editingTaskID = nil
+        store.endEditing(keepSelection: false)
         store.inspectorTaskID = nil
         store.searchQuery = ""
+        searchFocused = false
         store.section = next
     }
 }

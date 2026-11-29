@@ -147,6 +147,20 @@ struct TaskRowView: View {
         .onChange(of: store.focusRequest) { _, _ in
             applyFocusIfNeeded()
         }
+        .onChange(of: focusedField) { oldVal, newVal in
+            if oldVal != nil && newVal == nil && isEditing && !showDuePopover && !showTagPopover && !showImagePopover && !isInspectorOpen {
+                DispatchQueue.main.async {
+                    if focusedField == nil
+                        && store.editingTaskID == task.id
+                        && !showDuePopover
+                        && !showTagPopover
+                        && !showImagePopover
+                        && !isInspectorOpen {
+                        store.endEditing(keepSelection: true)
+                    }
+                }
+            }
+        }
         .onChange(of: task.title) { _, newVal in
             if !isEditing { draftTitle = newVal }
         }

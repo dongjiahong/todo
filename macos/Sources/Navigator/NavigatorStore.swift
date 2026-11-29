@@ -320,6 +320,7 @@ final class NavigatorStore {
 
     func selectTask(_ id: String?) {
         if let prev = editingTaskID {
+            flushPendingSave(id: prev)
             commitInlineEditIfEmpty(id: prev)
             editingTaskID = nil
             focusRequest = nil
@@ -330,6 +331,7 @@ final class NavigatorStore {
 
     func beginEditing(_ id: String, field: TaskFocusField) {
         if let prev = editingTaskID, prev != id {
+            flushPendingSave(id: prev)
             commitInlineEditIfEmpty(id: prev)
         }
         selectedTaskID = id
@@ -339,6 +341,7 @@ final class NavigatorStore {
 
     func endEditing(keepSelection: Bool = true) {
         if let prev = editingTaskID {
+            flushPendingSave(id: prev)
             commitInlineEditIfEmpty(id: prev)
         }
         editingTaskID = nil
@@ -347,6 +350,14 @@ final class NavigatorStore {
             selectedTaskID = nil
         }
         NSApp.keyWindow?.makeFirstResponder(nil)
+    }
+
+    func flushPendingSave(id: String) {
+        guard let pending = pendingSaves.removeValue(forKey: id) else { return }
+        pending.cancel()
+        if let task = tasks.first(where: { $0.id == id && !$0.isDeleted }) {
+            bridge.saveTask(task)
+        }
     }
 
     func toggleCollapse(parentID: String) {

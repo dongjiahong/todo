@@ -214,152 +214,173 @@ struct ContentView: View {
     @ViewBuilder
     private var mainDetailArea: some View {
         VStack(spacing: 0) {
-            // Compact top-right "+" button bar
-            HStack {
-                Spacer()
-                if !store.isSearching && store.section != .completed {
-                    Button {
-                        _ = store.createInlineTask()
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 15, weight: .regular))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 24, height: 24)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help("新建提醒事项 (⌘N)")
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.top, 5)
-
-            // Compact Colored Header Title + Count
-            HStack(alignment: .firstTextBaseline) {
-                Text(store.isSearching ? "搜索「\(store.searchQuery)」" : sectionTitle)
-                    .font(.system(size: 24, weight: .bold))
-                    .foregroundStyle(store.isSearching ? .primary : sectionTitleColor)
-
-                Spacer()
-
-                if !store.isSearching, let rightCount = headerRightCount {
-                    Text("\(rightCount)")
-                        .font(.system(size: 22, weight: .regular, design: .rounded))
-                        .foregroundStyle(sectionTitleColor.opacity(0.85))
-                        .monospacedDigit()
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 5)
-
-            // Completed Counter Bar ("N 项完成 • 清除" | "显示 / 隐藏")
-            if !store.isSearching && (store.completedCountForCurrentSection > 0 || store.section == .completed) {
-                HStack(spacing: 5) {
-                    Text("\(store.completedCountForCurrentSection) 项完成")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-
-                    if store.completedCountForCurrentSection > 0 {
-                        Text("•")
-                            .foregroundStyle(.tertiary)
-                        Button("清除") {
-                            store.clearCompletedForCurrentSection()
+            // Top header area (clicking empty header area ends inline editing)
+            VStack(spacing: 0) {
+                // Compact top-right "+" button bar
+                HStack {
+                    Spacer()
+                    if !store.isSearching && store.section != .completed {
+                        Button {
+                            _ = store.createInlineTask()
+                        } label: {
+                            Image(systemName: "plus")
+                                .font(.system(size: 15, weight: .regular))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 24, height: 24)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
+                        .help("新建提醒事项 (⌘N)")
                     }
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, 5)
+
+                // Compact Colored Header Title + Count
+                HStack(alignment: .firstTextBaseline) {
+                    Text(store.isSearching ? "搜索「\(store.searchQuery)」" : sectionTitle)
+                        .font(.system(size: 24, weight: .bold))
+                        .foregroundStyle(store.isSearching ? .primary : sectionTitleColor)
 
                     Spacer()
 
-                    if store.section != .completed && store.completedCountForCurrentSection > 0 {
-                        Button(store.showCompletedInSection ? "隐藏" : "显示") {
-                            withAnimation(.easeInOut(duration: 0.18)) {
-                                store.showCompletedInSection.toggle()
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(.secondary)
+                    if !store.isSearching, let rightCount = headerRightCount {
+                        Text("\(rightCount)")
+                            .font(.system(size: 22, weight: .regular, design: .rounded))
+                            .foregroundStyle(sectionTitleColor.opacity(0.85))
+                            .monospacedDigit()
                     }
                 }
                 .padding(.horizontal, 16)
-                .padding(.bottom, 6)
+                .padding(.bottom, 5)
 
-                Divider()
+                // Completed Counter Bar ("N 项完成 • 清除" | "显示 / 隐藏")
+                if !store.isSearching && (store.completedCountForCurrentSection > 0 || store.section == .completed) {
+                    HStack(spacing: 5) {
+                        Text("\(store.completedCountForCurrentSection) 项完成")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+
+                        if store.completedCountForCurrentSection > 0 {
+                            Text("•")
+                                .foregroundStyle(.tertiary)
+                            Button("清除") {
+                                store.clearCompletedForCurrentSection()
+                            }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                        }
+
+                        Spacer()
+
+                        if store.section != .completed && store.completedCountForCurrentSection > 0 {
+                            Button(store.showCompletedInSection ? "隐藏" : "显示") {
+                                withAnimation(.easeInOut(duration: 0.18)) {
+                                    store.showCompletedInSection.toggle()
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                        }
+                    }
                     .padding(.horizontal, 16)
-            } else {
-                Divider()
-                    .padding(.horizontal, 16)
+                    .padding(.bottom, 6)
+
+                    Divider()
+                        .padding(.horizontal, 16)
+                } else {
+                    Divider()
+                        .padding(.horizontal, 16)
+                }
+            }
+            .contentShape(Rectangle())
+            .onTapGesture {
+                store.selectTask(nil)
             }
 
             // Main Scrollable Reminder Stream
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        if store.isSearching {
-                            searchResultsStream
-                        } else {
-                            switch store.section {
-                            case .all:
-                                allGroupedStream
-                            case .today:
-                                flatStream(tasks: store.todayTasks, listID: nil, accent: NavTheme.accentBlue, showListBadge: true)
-                            case .scheduled:
-                                scheduledStream
-                            case .flagged:
-                                flatStream(tasks: store.flaggedTasks, listID: nil, accent: NavTheme.flaggedOrange, showListBadge: true)
-                            case .completed:
-                                completedStream
-                            case .list(let listID):
-                                let list = store.list(for: listID)
-                                flatStream(tasks: store.activeTasks(in: listID), listID: listID, accent: list.swiftUIColor, showListBadge: false)
-                            case .allTags:
-                                flatStream(tasks: store.allTaggedActiveTasks(), listID: nil, accent: NavTheme.accentBlue, showListBadge: true)
-                            case .tag(let tagID):
-                                let tagColor = store.liveTags.first(where: { $0.id == tagID })?.hue.color ?? NavTheme.accentBlue
-                                flatStream(tasks: store.activeTasks(forTag: tagID), listID: nil, accent: tagColor, showListBadge: true)
-                            }
+            GeometryReader { geo in
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 0) {
+                            LazyVStack(alignment: .leading, spacing: 0) {
+                                if store.isSearching {
+                                    searchResultsStream
+                                } else {
+                                    switch store.section {
+                                    case .all:
+                                        allGroupedStream
+                                    case .today:
+                                        flatStream(tasks: store.todayTasks, listID: nil, accent: NavTheme.accentBlue, showListBadge: true)
+                                    case .scheduled:
+                                        scheduledStream
+                                    case .flagged:
+                                        flatStream(tasks: store.flaggedTasks, listID: nil, accent: NavTheme.flaggedOrange, showListBadge: true)
+                                    case .completed:
+                                        completedStream
+                                    case .list(let listID):
+                                        let list = store.list(for: listID)
+                                        flatStream(tasks: store.activeTasks(in: listID), listID: listID, accent: list.swiftUIColor, showListBadge: false)
+                                    case .allTags:
+                                        flatStream(tasks: store.allTaggedActiveTasks(), listID: nil, accent: NavTheme.accentBlue, showListBadge: true)
+                                    case .tag(let tagID):
+                                        let tagColor = store.liveTags.first(where: { $0.id == tagID })?.hue.color ?? NavTheme.accentBlue
+                                        flatStream(tasks: store.activeTasks(forTag: tagID), listID: nil, accent: tagColor, showListBadge: true)
+                                    }
 
-                            if store.section != .completed && store.showCompletedInSection {
-                                let doneRows = store.orderedHierarchy(from: store.completedTasksNotUnderActiveParentsForCurrentSection)
-                                if !doneRows.isEmpty {
-                                    Text("已完成")
-                                        .font(.system(size: 13, weight: .semibold))
-                                        .foregroundStyle(.secondary)
-                                        .padding(.horizontal, 4)
-                                        .padding(.top, 16)
-                                        .padding(.bottom, 4)
-                                    ForEach(doneRows) { row in
-                                        TaskRowView(
-                                            task: row.task,
-                                            store: store,
-                                            accentTint: store.list(for: row.task.effectiveListID).swiftUIColor,
-                                            showListBadge: store.section != .list(row.task.effectiveListID),
-                                            isSubtask: row.isSubtask,
-                                            childCount: row.childCount
-                                        )
-                                        .id(row.id)
+                                    if store.section != .completed && store.showCompletedInSection {
+                                        let doneRows = store.orderedHierarchy(from: store.completedTasksNotUnderActiveParentsForCurrentSection)
+                                        if !doneRows.isEmpty {
+                                            Text("已完成")
+                                                .font(.system(size: 13, weight: .semibold))
+                                                .foregroundStyle(.secondary)
+                                                .padding(.horizontal, 4)
+                                                .padding(.top, 16)
+                                                .padding(.bottom, 4)
+                                            ForEach(doneRows) { row in
+                                                TaskRowView(
+                                                    task: row.task,
+                                                    store: store,
+                                                    accentTint: store.list(for: row.task.effectiveListID).swiftUIColor,
+                                                    showListBadge: store.section != .list(row.task.effectiveListID),
+                                                    isSubtask: row.isSubtask,
+                                                    childCount: row.childCount
+                                                )
+                                                .id(row.id)
+                                            }
+                                        }
                                     }
                                 }
                             }
+                            .background(
+                                Color.clear
+                                    .contentShape(Rectangle())
+                                    .onTapGesture {
+                                        store.selectTask(nil)
+                                    }
+                            )
+
+                            Color.clear
+                                .frame(minHeight: 60)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    store.selectTask(nil)
+                                }
                         }
-                        Color.clear
-                            .frame(height: 60)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                store.selectTask(nil)
-                            }
+                        .frame(minHeight: max(geo.size.height - 20, 0), alignment: .top)
+                        .padding(.horizontal, 12)
+                        .padding(.top, 4)
+                        .padding(.bottom, 16)
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.top, 4)
-                    .padding(.bottom, 16)
-                }
-                .onChange(of: store.selectedTaskID) { _, newID in
-                    if let newID {
-                        withAnimation(.easeInOut(duration: 0.12)) {
-                            proxy.scrollTo(newID)
+                    .onChange(of: store.selectedTaskID) { _, newID in
+                        if let newID {
+                            withAnimation(.easeInOut(duration: 0.12)) {
+                                proxy.scrollTo(newID)
+                            }
                         }
                     }
                 }
