@@ -6,7 +6,7 @@ GO ?= /usr/local/go/bin/go
 GOPATH_BIN := $(shell $(GO) env GOPATH)/bin
 GOMOBILE ?= $(shell command -v gomobile 2>/dev/null || echo "$(GOPATH_BIN)/gomobile")
 APP_NAME := TODO
-VERSION ?= 0.4.1
+VERSION ?= 0.4.5
 BUILD_NUM ?= $(shell echo $(VERSION) | awk -F. '{printf "%d", $$1*100 + $$2*10 + $$3}')
 
 MAC_LIB_DIR := macos/Lib
