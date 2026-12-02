@@ -5,8 +5,10 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -29,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.lele.navigator.data.LocalNetworkPermission
 import com.lele.navigator.model.DateUtils
 import com.lele.navigator.model.TaskListItem
 import com.lele.navigator.ui.*
@@ -88,6 +91,23 @@ fun NavigatorRoot(vm: NavigatorViewModel = viewModel()) {
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+
+    // Android 17 (API 37+) needs ACCESS_LOCAL_NETWORK before LAN sync/discovery.
+    val localNetworkLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) vm.startSyncIfPermitted()
+    }
+    LaunchedEffect(Unit) {
+        if (LocalNetworkPermission.isRequired() && !LocalNetworkPermission.isGranted(context)) {
+            localNetworkLauncher.launch(LocalNetworkPermission.PERMISSION)
+        }
+    }
+    LaunchedEffect(showSyncSheet) {
+        if (showSyncSheet && LocalNetworkPermission.isRequired() && !LocalNetworkPermission.isGranted(context)) {
+            localNetworkLauncher.launch(LocalNetworkPermission.PERMISSION)
+        }
+    }
 
     val inspectorTask = inspectorTaskId?.let { id -> state.liveTasks.firstOrNull { it.id == id } }
     LaunchedEffect(inspectorTaskId, inspectorTask) {

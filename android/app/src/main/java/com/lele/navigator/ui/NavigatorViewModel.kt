@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.lele.navigator.data.CoreRepository
+import com.lele.navigator.data.LocalNetworkPermission
 import com.lele.navigator.model.DEFAULT_LIST_ID
 import com.lele.navigator.model.DateUtils
 import com.lele.navigator.model.SubtaskItem
@@ -180,9 +181,32 @@ class NavigatorViewModel(app: Application) : AndroidViewModel(app) {
     val state: StateFlow<NavigatorUiState> = _state.asStateFlow()
     private val pendingSaveJobs = mutableMapOf<String, Job>()
 
+    private var syncStarted = false
+
     init {
         viewModelScope.launch(Dispatchers.IO) {
             val board = repo.loadBoard()
+            _state.update {
+                it.copy(
+                    tasks = board.tasks,
+                    tags = board.tags,
+                    lists = board.lists
+                )
+            }
+            ReminderScheduler.rescheduleAll(getApplication(), board.tasks, _state.value.leadReminderMinutes)
+            startSyncIfPermitted()
+        }
+    }
+
+    /**
+     * Android 17 (API 37+) blocks LAN traffic without ACCESS_LOCAL_NETWORK, so
+     * the sync server/discovery only starts once the runtime permission is held.
+     */
+    @Synchronized
+    fun startSyncIfPermitted() {
+        if (syncStarted || !LocalNetworkPermission.isGranted(getApplication())) return
+        syncStarted = true
+        viewModelScope.launch(Dispatchers.IO) {
             val status = repo.start { event ->
                 viewModelScope.launch(Dispatchers.IO) {
                     if (event.type == "status" && event.status != null) {
@@ -192,15 +216,7 @@ class NavigatorViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
             }
-            _state.update {
-                it.copy(
-                    tasks = board.tasks,
-                    tags = board.tags,
-                    lists = board.lists,
-                    syncStatus = status
-                )
-            }
-            ReminderScheduler.rescheduleAll(getApplication(), board.tasks, _state.value.leadReminderMinutes)
+            _state.update { it.copy(syncStatus = status) }
         }
     }
 
