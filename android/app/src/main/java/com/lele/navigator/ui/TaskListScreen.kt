@@ -54,6 +54,8 @@ import com.lele.navigator.model.ListStyle
 import com.lele.navigator.model.TagColors
 import com.lele.navigator.model.TaskDisplayRow
 import com.lele.navigator.model.TaskItem
+import com.lele.navigator.model.clampNotes
+import com.lele.navigator.model.previewNotes
 import com.lele.navigator.ui.components.MiniProgressRing
 import com.lele.navigator.ui.components.ReminderCheckbox
 import com.lele.navigator.ui.components.ReminderDivider
@@ -907,9 +909,10 @@ private fun ReminderRow(
                         BasicTextField(
                             value = draftNotes,
                             onValueChange = { valNext ->
-                                draftNotes = valNext
+                                val capped = clampNotes(valNext)
+                                draftNotes = capped
                                 vm.updateTask(task.id, debounced = true) { t, now ->
-                                    t.copy(notes = valNext, stamps = t.stamps + ("notes" to now))
+                                    t.copy(notes = capped, stamps = t.stamps + ("notes" to now))
                                 }
                             },
                             textStyle = TextStyle(color = c.inkSecondary, fontSize = 13.sp, lineHeight = 18.sp),
@@ -1018,7 +1021,7 @@ private fun ReminderRow(
 
                         if (task.notes.isNotBlank()) {
                             InlineLinkedNotesText(
-                                text = task.notes.trim(),
+                                text = previewNotes(task.notes.trim()),
                                 secondaryColor = c.inkSecondary,
                                 linkColor = c.accentBlue
                             )

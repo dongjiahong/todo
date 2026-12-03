@@ -80,8 +80,7 @@ struct TaskRowView: View {
 
                     if isSelected || isEditing || hovered || isInspectorOpen {
                         Button {
-                            store.selectedTaskID = task.id
-                            store.inspectorTaskID = isInspectorOpen ? nil : task.id
+                            store.openInspector(id: task.id)
                         } label: {
                             Image(systemName: "info.circle")
                                 .font(.system(size: 13.5))
@@ -89,15 +88,6 @@ struct TaskRowView: View {
                         }
                         .buttonStyle(.plain)
                         .help("检查器详情")
-                        .popover(
-                            isPresented: Binding(
-                                get: { store.inspectorTaskID == task.id },
-                                set: { if !$0 && store.inspectorTaskID == task.id { store.inspectorTaskID = nil } }
-                            ),
-                            arrowEdge: .trailing
-                        ) {
-                            TaskInspectorPopover(taskID: task.id, store: store)
-                        }
                     }
 
                     if childCount > 0 {
@@ -224,8 +214,7 @@ struct TaskRowView: View {
                 pickImageFromDisk()
             }
             Button("检查器详情…") {
-                store.selectedTaskID = task.id
-                store.inspectorTaskID = task.id
+                store.openInspector(id: task.id)
             }
             Menu("移动到列表") {
                 ForEach(store.liveLists) { list in
@@ -280,7 +269,7 @@ struct TaskRowView: View {
         }
 
         if !task.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            notesWithClickableLinks(task.notes)
+            notesWithClickableLinks(TaskLimits.previewNotes(task.notes))
         }
 
         // Inline image thumbnails right inside the notes area — 1 click to preview!
@@ -395,8 +384,13 @@ struct TaskRowView: View {
             .lineLimit(2...10)
             .focused($focusedField, equals: .notes)
             .onChange(of: draftNotes) { _, val in
+                let capped = TaskLimits.clampedNotes(val)
+                if capped != val {
+                    draftNotes = capped
+                    return
+                }
                 store.debouncedPatchTask(id: task.id) { t, now in
-                    t.notes = val
+                    t.notes = capped
                     t.stamps?["notes"] = now
                 }
             }

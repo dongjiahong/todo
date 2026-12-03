@@ -1,6 +1,18 @@
 import Foundation
 import SwiftUI
 
+enum TaskLimits {
+    static let notesMaxLength = 1000
+
+    static func clampedNotes(_ text: String) -> String {
+        text.count > notesMaxLength ? String(text.prefix(notesMaxLength)) : text
+    }
+
+    static func previewNotes(_ text: String) -> String {
+        text.count > notesMaxLength ? String(text.prefix(notesMaxLength)) + "…" : text
+    }
+}
+
 enum TaskStatus: String, Codable, CaseIterable, Identifiable {
     case todo
     case done
@@ -524,6 +536,26 @@ enum DateHelper {
         guard let ms = completedAt, ms > 0 else { return false }
         let date = Date(timeIntervalSince1970: Double(ms) / 1000.0)
         return Calendar.current.isDateInToday(date)
+    }
+
+    static func createdLabel(_ ms: Int64) -> String? {
+        guard ms > 0 else { return nil }
+        let date = Date(timeIntervalSince1970: Double(ms) / 1000.0)
+        let cal = Calendar.current
+        let time = String(
+            format: "%02d:%02d",
+            cal.component(.hour, from: date),
+            cal.component(.minute, from: date)
+        )
+        if cal.isDateInToday(date) { return "今天 \(time)" }
+        if cal.isDateInYesterday(date) { return "昨天 \(time)" }
+        let month = cal.component(.month, from: date)
+        let day = cal.component(.day, from: date)
+        let year = cal.component(.year, from: date)
+        if year == cal.component(.year, from: Date()) {
+            return "\(month)月\(day)日 \(time)"
+        }
+        return "\(year)年\(month)月\(day)日 \(time)"
     }
 
     static func dueBadge(_ dueAt: String?, settled: Bool = false) -> (text: String, tone: DueTone)? {

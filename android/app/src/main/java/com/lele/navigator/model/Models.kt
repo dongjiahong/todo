@@ -13,6 +13,21 @@ import java.time.format.DateTimeFormatter
 
 const val DEFAULT_LIST_ID = "list_reminders"
 
+const val NOTES_MAX_LENGTH = 1000
+
+/** Caps notes at [NOTES_MAX_LENGTH] code points without splitting surrogate pairs. */
+fun clampNotes(text: String): String {
+    val codePoints = text.codePointCount(0, text.length)
+    if (codePoints <= NOTES_MAX_LENGTH) return text
+    return text.substring(0, text.offsetByCodePoints(0, NOTES_MAX_LENGTH))
+}
+
+fun previewNotes(text: String): String {
+    val codePoints = text.codePointCount(0, text.length)
+    if (codePoints <= NOTES_MAX_LENGTH) return text
+    return text.substring(0, text.offsetByCodePoints(0, NOTES_MAX_LENGTH)) + "…"
+}
+
 @Serializable
 data class SubtaskItem(
     val id: String,
@@ -309,6 +324,20 @@ object DateUtils {
             today -> "今天"
             today.minusDays(1) -> "昨天"
             else -> "${d.monthValue}月${d.dayOfMonth}日"
+        }
+    }
+
+    fun createdLabel(createdAt: Long?): String? {
+        if (createdAt == null || createdAt <= 0) return null
+        val dt = Instant.ofEpochMilli(createdAt).atZone(ZoneId.systemDefault())
+        val d = dt.toLocalDate()
+        val today = LocalDate.now()
+        val time = String.format("%02d:%02d", dt.hour, dt.minute)
+        return when {
+            d == today -> "今天 $time"
+            d == today.minusDays(1) -> "昨天 $time"
+            d.year == today.year -> "${d.monthValue}月${d.dayOfMonth}日 $time"
+            else -> "${d.year}年${d.monthValue}月${d.dayOfMonth}日 $time"
         }
     }
 

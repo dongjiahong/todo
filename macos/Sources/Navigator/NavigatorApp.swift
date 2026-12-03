@@ -181,6 +181,18 @@ struct ContentView: View {
             mainDetailArea
                 .background(Color(nsColor: .textBackgroundColor))
         }
+        .popover(
+            isPresented: Binding(
+                get: { store.inspectorTaskID != nil },
+                set: { if !$0 { store.closeInspector() } }
+            ),
+            attachmentAnchor: inspectorAnchor,
+            arrowEdge: .trailing
+        ) {
+            if let id = store.inspectorTaskID {
+                TaskInspectorPopover(taskID: id, store: store)
+            }
+        }
         .overlay(alignment: .bottomTrailing) {
             if let undo = store.undoBanner {
                 HStack(spacing: 8) {
@@ -257,6 +269,26 @@ struct ContentView: View {
                 keyMonitor = nil
             }
         }
+    }
+
+    /// Anchors the floating inspector to the screen point the `(i)` button was clicked at.
+    /// Presenting it from this stable root view (instead of the lazy row) keeps the
+    /// popover's anchor alive when rows are recycled, moved, or deleted.
+    private var inspectorAnchor: PopoverAttachmentAnchor {
+        guard let screenPoint = store.inspectorAnchorScreenPoint,
+              let window = NSApp.keyWindow ?? NSApp.mainWindow,
+              let content = window.contentView else {
+            return .point(.topTrailing)
+        }
+        let inWindow = window.convertPoint(fromScreen: screenPoint)
+        let inContent = content.convert(inWindow, from: nil)
+        let rect = CGRect(
+            x: inContent.x - 2,
+            y: content.bounds.height - inContent.y - 8,
+            width: 4,
+            height: 16
+        )
+        return .rect(.rect(rect))
     }
 
     private func installKeyMonitor() {

@@ -60,11 +60,28 @@ struct TaskInspectorPopover: View {
                         .textFieldStyle(.plain)
                         .lineLimit(1...5)
                         .onChange(of: notes) { _, val in
+                            let capped = TaskLimits.clampedNotes(val)
+                            if capped != val {
+                                notes = capped
+                                return
+                            }
                             store.debouncedPatchTask(id: taskID) { t, now in
-                                t.notes = val
+                                t.notes = capped
                                 t.stamps?["notes"] = now
                             }
                         }
+
+                    if notes.count >= 800 {
+                        Text("\(notes.count)/\(TaskLimits.notesMaxLength)")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(
+                                notes.count >= TaskLimits.notesMaxLength
+                                    ? AnyShapeStyle(NavTheme.danger)
+                                    : AnyShapeStyle(.tertiary)
+                            )
+                            .monospacedDigit()
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                    }
 
                     Divider()
 
@@ -331,6 +348,15 @@ struct TaskInspectorPopover: View {
                     }
 
                     Divider()
+
+                    if let created = DateHelper.createdLabel(task.createdAt) {
+                        HStack {
+                            Spacer()
+                            Text("创建于 \(created)")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
 
                     HStack {
                         Spacer()

@@ -34,6 +34,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -41,10 +42,12 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.lele.navigator.model.DateUtils
 import com.lele.navigator.model.ListStyle
+import com.lele.navigator.model.NOTES_MAX_LENGTH
 import com.lele.navigator.model.TagColors
 import com.lele.navigator.model.TagItem
 import com.lele.navigator.model.TaskItem
 import com.lele.navigator.model.TaskListItem
+import com.lele.navigator.model.clampNotes
 import com.lele.navigator.ui.components.ReminderCheckbox
 import com.lele.navigator.ui.components.ReminderDivider
 import com.lele.navigator.ui.components.ReminderPill
@@ -147,24 +150,39 @@ fun TaskInspectorSheet(
                     }
                 )
                 ReminderDivider()
-                BasicTextField(
-                    value = notes,
-                    onValueChange = { valNext ->
-                        notes = valNext
-                        vm.updateTask(task.id, debounced = true) { t, now ->
-                            t.copy(notes = valNext, stamps = t.stamps + ("notes" to now))
+                Column(Modifier.fillMaxWidth()) {
+                    BasicTextField(
+                        value = notes,
+                        onValueChange = { valNext ->
+                            val capped = clampNotes(valNext)
+                            notes = capped
+                            vm.updateTask(task.id, debounced = true) { t, now ->
+                                t.copy(notes = capped, stamps = t.stamps + ("notes" to now))
+                            }
+                        },
+                        textStyle = TextStyle(color = c.inkSecondary, fontSize = 14.5.sp),
+                        cursorBrush = SolidColor(c.accentBlue),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 44.dp),
+                        decorationBox = { inner ->
+                            if (notes.isEmpty()) Text("备注", color = c.inkTertiary, fontSize = 14.5.sp)
+                            inner()
                         }
-                    },
-                    textStyle = TextStyle(color = c.inkSecondary, fontSize = 14.5.sp),
-                    cursorBrush = SolidColor(c.accentBlue),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 44.dp),
-                    decorationBox = { inner ->
-                        if (notes.isEmpty()) Text("备注", color = c.inkTertiary, fontSize = 14.5.sp)
-                        inner()
+                    )
+                    val noteCount = notes.codePointCount(0, notes.length)
+                    if (noteCount >= 800) {
+                        Text(
+                            text = "$noteCount/$NOTES_MAX_LENGTH",
+                            fontSize = 11.sp,
+                            color = if (noteCount >= NOTES_MAX_LENGTH) c.danger else c.inkTertiary,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 3.dp),
+                            textAlign = TextAlign.End
+                        )
                     }
-                )
+                }
                 ReminderDivider()
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     BasicTextField(
@@ -487,6 +505,16 @@ fun TaskInspectorSheet(
                         }
                     }
                 }
+            }
+
+            DateUtils.createdLabel(task.createdAt)?.let { created ->
+                Text(
+                    text = "创建于 $created",
+                    fontSize = 11.5.sp,
+                    color = c.inkTertiary,
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = TextAlign.Center
+                )
             }
 
             // Delete Button

@@ -101,6 +101,7 @@ final class NavigatorStore {
     var editingTaskID: String?
     var focusRequest: TaskFocusRequest?
     var inspectorTaskID: String?
+    var inspectorAnchorScreenPoint: CGPoint?
     var collapsedParentIDs: Set<String> = []
     var completingTaskIDs: Set<String> = []
     var showCompletedInSection: Bool = false
@@ -127,6 +128,7 @@ final class NavigatorStore {
     var undoBanner: UndoAction?
     private var undoTimer: Timer?
     private var pendingSaves: [String: Task<Void, Never>] = [:]
+    private var pendingDrafts: [String: TaskItem] = [:]
 
     private let bridge = CoreBridge.shared
     private let notifications = NotificationManager.shared
@@ -177,6 +179,7 @@ final class NavigatorStore {
             onOpen: { [weak self] id in
                 self?.selectedTaskID = id
                 self?.editingTaskID = nil
+                self?.inspectorAnchorScreenPoint = nil
                 self?.inspectorTaskID = id
                 NSApp.activate(ignoringOtherApps: true)
             }
@@ -336,6 +339,16 @@ final class NavigatorStore {
         NSApp.keyWindow?.makeFirstResponder(nil)
     }
 
+    func openInspector(id: String) {
+        selectedTaskID = id
+        inspectorAnchorScreenPoint = NSEvent.mouseLocation
+        inspectorTaskID = id
+    }
+
+    func closeInspector() {
+        inspectorTaskID = nil
+    }
+
     func beginEditing(_ id: String, field: TaskFocusField) {
         if let prev = editingTaskID, prev != id {
             flushPendingSave(id: prev)
@@ -360,10 +373,20 @@ final class NavigatorStore {
     }
 
     func flushPendingSave(id: String) {
-        guard let pending = pendingSaves.removeValue(forKey: id) else { return }
-        pending.cancel()
-        if let task = tasks.first(where: { $0.id == id && !$0.isDeleted }) {
-            bridge.saveTask(task)
+        pendingSaves.removeValue(forKey: id)?.cancel()
+        guard let draft = pendingDrafts.removeValue(forKey: id) else { return }
+        publishDraft(draft)
+        bridge.saveTask(draft)
+    }
+
+    private func editableTask(id: String) -> TaskItem? {
+        if let draft = pendingDrafts[id] { return draft }
+        return liveTasks.first(where: { $0.id == id })
+    }
+
+    private func publishDraft(_ draft: TaskItem) {
+        if let idx = tasks.firstIndex(where: { $0.id == draft.id }) {
+            tasks[idx] = draft
         }
     }
 
@@ -485,7 +508,7 @@ final class NavigatorStore {
     }
 
     func applyQuickSyntaxIfNeeded(id: String) {
-        guard let task = liveTasks.first(where: { $0.id == id }) else { return }
+        guard let task = editableTask(id: id) else { return }
         let parsed = QuickTitleParser.parse(task.title, tags: liveTags)
         let hasChanges = parsed.cleanTitle != task.title
             || !parsed.matchedTagIDs.isEmpty
@@ -895,7 +918,7 @@ final class NavigatorStore {
     }
 
     func patchTask(id: String, rescheduleNotifications: Bool = true, mutate: (inout TaskItem, Int64) -> Void) {
-        guard var task = liveTasks.first(where: { $0.id == id }) else { return }
+        guard var task = editableTask(id: id) else { return }
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         if task.stamps == nil { task.stamps = [:] }
         mutate(&task, now)
@@ -906,28 +929,29 @@ final class NavigatorStore {
             task.stamps?["repeatRule"] = now
         }
         pendingSaves.removeValue(forKey: id)?.cancel()
+        pendingDrafts.removeValue(forKey: id)
         bridge.saveTask(task)
-        if let idx = tasks.firstIndex(where: { $0.id == id }) {
-            tasks[idx] = task
-        }
+        publishDraft(task)
         refreshSystemChrome(rescheduleNotifications: rescheduleNotifications)
     }
 
     func debouncedPatchTask(id: String, mutate: (inout TaskItem, Int64) -> Void) {
-        guard var task = liveTasks.first(where: { $0.id == id }) else { return }
+        guard var task = editableTask(id: id) else { return }
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         if task.stamps == nil { task.stamps = [:] }
         mutate(&task, now)
         task.updatedAt = now
-        if let idx = tasks.firstIndex(where: { $0.id == id }) {
-            tasks[idx] = task
-        }
+        // Keep drafts out of the observable task list so typing does not rebuild
+        // every row (and the inspector popover) on each keystroke.
+        pendingDrafts[id] = task
         let snapshot = task
         pendingSaves.removeValue(forKey: id)?.cancel()
         pendingSaves[id] = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 300_000_000)
             guard !Task.isCancelled, let self else { return }
-            self.bridge.saveTask(snapshot)
+            self.pendingDrafts.removeValue(forKey: id)
+            let saved = self.bridge.saveTask(snapshot)
+            self.publishDraft(saved)
             self.pendingSaves.removeValue(forKey: id)
         }
     }
@@ -966,6 +990,7 @@ final class NavigatorStore {
     }
 
     func toggleComplete(id: String, forceDone: Bool? = nil) {
+        flushPendingSave(id: id)
         guard let task = liveTasks.first(where: { $0.id == id }) else { return }
         pendingSaves.removeValue(forKey: id)?.cancel()
         let nextDone = forceDone ?? !task.isDone
@@ -1014,6 +1039,8 @@ final class NavigatorStore {
         if let ed = editingTaskID, allDeletedIDs.contains(ed) { editingTaskID = nil }
         if let ins = inspectorTaskID, allDeletedIDs.contains(ins) { inspectorTaskID = nil }
         for targetID in allDeletedIDs {
+            pendingSaves.removeValue(forKey: targetID)?.cancel()
+            pendingDrafts.removeValue(forKey: targetID)
             bridge.deleteTask(id: targetID, deleted: true)
         }
         reload()
