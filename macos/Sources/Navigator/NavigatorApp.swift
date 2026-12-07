@@ -76,6 +76,37 @@ struct NavigatorApp: App {
                     store.copyMarkdownExport()
                 }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
+
+                Divider()
+
+                Button("全局快速录入 (⌥Space)") {
+                    QuickCapturePanelController.shared.toggle(store: store)
+                }
+            }
+            CommandGroup(replacing: .undoRedo) {
+                Button("撤销") {
+                    store.triggerUndo()
+                }
+                .keyboardShortcut("z", modifiers: .command)
+                .disabled(!store.canUndo)
+
+                Button("重做") {
+                    store.triggerRedo()
+                }
+                .keyboardShortcut("z", modifiers: [.command, .shift])
+                .disabled(!store.canRedo)
+            }
+            CommandMenu("视图") {
+                Button("今天") { store.section = .today }
+                    .keyboardShortcut("1", modifiers: .command)
+                Button("计划") { store.section = .scheduled }
+                    .keyboardShortcut("2", modifiers: .command)
+                Button("全部") { store.section = .all }
+                    .keyboardShortcut("3", modifiers: .command)
+                Button("旗标") { store.section = .flagged }
+                    .keyboardShortcut("4", modifiers: .command)
+                Button("完成") { store.section = .completed }
+                    .keyboardShortcut("5", modifiers: .command)
             }
         }
 
@@ -248,12 +279,18 @@ struct ContentView: View {
             CommandPaletteView(store: store)
         }
         .sheet(isPresented: Binding(
-            get: { store.previewImagePath != nil },
-            set: { if !$0 { store.previewImagePath = nil } }
+            get: { !store.previewImagePaths.isEmpty },
+            set: { if !$0 { store.closeImagePreview() } }
         )) {
-            if let path = store.previewImagePath, let img = NSImage(contentsOfFile: path) {
-                ImageLightboxView(image: img, filePath: path) {
-                    store.previewImagePath = nil
+            if !store.previewImagePaths.isEmpty {
+                ImageLightboxView(
+                    paths: store.previewImagePaths,
+                    currentIndex: Binding(
+                        get: { store.previewImageIndex },
+                        set: { store.previewImageIndex = $0 }
+                    )
+                ) {
+                    store.closeImagePreview()
                 }
             }
         }
@@ -309,8 +346,15 @@ struct ContentView: View {
             }
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             if flags == .command && event.charactersIgnoringModifiers?.lowercased() == "z" {
-                if store.undoBanner != nil {
+                if store.canUndo {
                     store.triggerUndo()
+                    return nil
+                }
+                return event
+            }
+            if flags == [.command, .shift] && event.charactersIgnoringModifiers?.lowercased() == "z" {
+                if store.canRedo {
+                    store.triggerRedo()
                     return nil
                 }
                 return event
@@ -1001,68 +1045,110 @@ struct CommandPaletteView: View {
 // MARK: - Zoomable Image Lightbox
 
 struct ImageLightboxView: View {
-    let image: NSImage
-    let filePath: String
+    let paths: [String]
+    @Binding var currentIndex: Int
     let onClose: () -> Void
 
     @State private var scale: CGFloat = 1.0
     @State private var lastScale: CGFloat = 1.0
     @State private var offset: CGSize = .zero
     @State private var lastOffset: CGSize = .zero
+    @State private var copiedFeedback: Bool = false
+
+    private var activePath: String {
+        guard paths.indices.contains(currentIndex) else { return paths.first ?? "" }
+        return paths[currentIndex]
+    }
+
+    private var activeImage: NSImage? {
+        NSImage(contentsOfFile: activePath)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             GeometryReader { geo in
                 ZStack {
                     Color.black.opacity(0.92)
-                    Image(nsImage: image)
-                        .resizable()
-                        .scaledToFit()
-                        .scaleEffect(scale)
-                        .offset(offset)
-                        .frame(width: geo.size.width, height: geo.size.height)
-                        .clipped()
-                        .gesture(
-                            MagnifyGesture()
-                                .onChanged { value in
-                                    let next = min(max(lastScale * value.magnification, 1.0), 5.0)
-                                    scale = next
-                                    if next <= 1.01 {
-                                        offset = .zero
-                                        lastOffset = .zero
+                    if let image = activeImage {
+                        Image(nsImage: image)
+                            .resizable()
+                            .scaledToFit()
+                            .scaleEffect(scale)
+                            .offset(offset)
+                            .frame(width: geo.size.width, height: geo.size.height)
+                            .clipped()
+                            .gesture(
+                                MagnifyGesture()
+                                    .onChanged { value in
+                                        let next = min(max(lastScale * value.magnification, 1.0), 5.0)
+                                        scale = next
+                                        if next <= 1.01 {
+                                            offset = .zero
+                                            lastOffset = .zero
+                                        }
+                                    }
+                                    .onEnded { _ in
+                                        lastScale = scale
+                                    }
+                            )
+                            .simultaneousGesture(
+                                DragGesture()
+                                    .onChanged { value in
+                                        guard scale > 1.01 else { return }
+                                        offset = CGSize(
+                                            width: lastOffset.width + value.translation.width,
+                                            height: lastOffset.height + value.translation.height
+                                        )
+                                    }
+                                    .onEnded { _ in
+                                        lastOffset = offset
+                                    }
+                            )
+                            .onTapGesture(count: 2) {
+                                withAnimation(.easeInOut(duration: 0.18)) {
+                                    if scale > 1.2 {
+                                        resetZoom()
+                                    } else {
+                                        scale = 2.5
+                                        lastScale = 2.5
                                     }
                                 }
-                                .onEnded { _ in
-                                    lastScale = scale
-                                }
-                        )
-                        .simultaneousGesture(
-                            DragGesture()
-                                .onChanged { value in
-                                    guard scale > 1.01 else { return }
-                                    offset = CGSize(
-                                        width: lastOffset.width + value.translation.width,
-                                        height: lastOffset.height + value.translation.height
-                                    )
-                                }
-                                .onEnded { _ in
-                                    lastOffset = offset
-                                }
-                        )
-                        .onTapGesture(count: 2) {
-                            withAnimation(.easeInOut(duration: 0.18)) {
-                                if scale > 1.2 {
-                                    resetZoom()
-                                } else {
-                                    scale = 2.5
-                                    lastScale = 2.5
-                                }
                             }
+                    }
+
+                    if paths.count > 1 {
+                        HStack {
+                            Button { stepImage(-1) } label: {
+                                Image(systemName: "chevron.left.circle.fill")
+                                    .font(.system(size: 28))
+                                    .foregroundStyle(.white.opacity(0.82))
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.leading, 14)
+
+                            Spacer()
+
+                            Button { stepImage(1) } label: {
+                                Image(systemName: "chevron.right.circle.fill")
+                                    .font(.system(size: 28))
+                                    .foregroundStyle(.white.opacity(0.82))
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.trailing, 14)
                         }
+                    }
                 }
             }
 
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
+                if paths.count > 1 {
+                    Text("\(currentIndex + 1) / \(paths.count)")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                    Divider().frame(height: 16)
+                }
+
                 Button {
                     zoom(by: -0.5)
                 } label: {
@@ -1089,14 +1175,28 @@ struct ImageLightboxView: View {
                 Divider()
                     .frame(height: 16)
 
+                Button(copiedFeedback ? "已复制 ✓" : "复制图片") {
+                    if let img = activeImage {
+                        let pb = NSPasteboard.general
+                        pb.clearContents()
+                        pb.writeObjects([img])
+                        copiedFeedback = true
+                        MacHaptics.tap()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                            copiedFeedback = false
+                        }
+                    }
+                }
+                .controlSize(.small)
+
                 Button("用预览打开") {
-                    NSWorkspace.shared.open(URL(fileURLWithPath: filePath))
+                    NSWorkspace.shared.open(URL(fileURLWithPath: activePath))
                 }
                 .controlSize(.small)
 
                 Spacer()
 
-                Text("双击放大 · 滚轮/双指缩放 · 拖拽移动")
+                Text(paths.count > 1 ? "←/→ 切换 · 双击放大 · 缩放" : "双击放大 · 双指缩放 · 拖拽移动")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
 
@@ -1110,6 +1210,14 @@ struct ImageLightboxView: View {
             .background(Color(nsColor: .textBackgroundColor))
         }
         .frame(minWidth: 680, idealWidth: 920, minHeight: 500, idealHeight: 680)
+        .onKeyPress(.leftArrow) {
+            stepImage(-1)
+            return .handled
+        }
+        .onKeyPress(.rightArrow) {
+            stepImage(1)
+            return .handled
+        }
         .onKeyPress(characters: CharacterSet(charactersIn: "+=")) { _ in
             zoom(by: 0.5)
             return .handled
@@ -1122,6 +1230,12 @@ struct ImageLightboxView: View {
             withAnimation(.easeInOut(duration: 0.16)) { resetZoom() }
             return .handled
         }
+    }
+
+    private func stepImage(_ delta: Int) {
+        guard paths.count > 1 else { return }
+        currentIndex = (currentIndex + delta + paths.count) % paths.count
+        resetZoom()
     }
 
     private func zoom(by delta: CGFloat) {

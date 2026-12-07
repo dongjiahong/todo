@@ -243,6 +243,26 @@ enum QuickTitleParser {
               (0...23).contains(h), (0...59).contains(m) else { return nil }
         return (h, m)
     }
+
+    /// Detects an active `#prefix` token at the end of a draft title for live tag autocomplete.
+    static func activeTagQuery(in text: String) -> String? {
+        guard !text.isEmpty, !text.hasSuffix(" ") else { return nil }
+        guard let lastHash = text.lastIndex(of: "#") else { return nil }
+        let afterHash = text[text.index(after: lastHash)...]
+        if afterHash.contains(" ") { return nil }
+        if lastHash > text.startIndex {
+            let prev = text[text.index(before: lastHash)]
+            if prev != " " && prev != "\t" { return nil }
+        }
+        return String(afterHash)
+    }
+
+    /// Replaces the trailing `#prefix` token with `#selectedLabel `.
+    static func replacingActiveTagQuery(in text: String, with label: String) -> String {
+        guard let lastHash = text.lastIndex(of: "#") else { return text }
+        let prefix = text[..<lastHash]
+        return "\(prefix)#\(label) "
+    }
 }
 
 enum TagHue: String, Codable, CaseIterable, Identifiable {

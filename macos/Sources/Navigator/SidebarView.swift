@@ -272,7 +272,7 @@ struct SidebarView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
         }
-        .background(Color(nsColor: .windowBackgroundColor).opacity(0.6))
+        .background(.ultraThinMaterial)
         .contentShape(Rectangle())
         .onTapGesture {
             store.endEditing(keepSelection: true)

@@ -8,6 +8,13 @@ struct UndoAction: Equatable {
     let id = UUID()
     let message: String
     let perform: () -> Void
+    let redo: (() -> Void)?
+
+    init(message: String, perform: @escaping () -> Void, redo: (() -> Void)? = nil) {
+        self.message = message
+        self.perform = perform
+        self.redo = redo
+    }
 
     static func == (lhs: UndoAction, rhs: UndoAction) -> Bool {
         lhs.id == rhs.id
@@ -77,6 +84,110 @@ struct TaskDisplayRow: Identifiable, Equatable {
     var id: String { task.id }
 }
 
+/// Precomputed O(1) lookup index rebuilt once per state mutation instead of scanning per SwiftUI row.
+private struct BoardIndex {
+    var liveTasks: [TaskItem] = []
+    var liveTags: [TagItem] = []
+    var liveLists: [TaskListItem] = []
+    var taskByID: [String: TaskItem] = [:]
+    var tagByID: [String: TagItem] = [:]
+    var listByID: [String: TaskListItem] = [:]
+
+    var todayTasks: [TaskItem] = []
+    var scheduledTasks: [TaskItem] = []
+    var allActiveTasks: [TaskItem] = []
+    var flaggedTasks: [TaskItem] = []
+    var completedTasks: [TaskItem] = []
+
+    var activeByList: [String: [TaskItem]] = [:]
+    var completedByList: [String: [TaskItem]] = [:]
+    var activeSubtasksByParent: [String: [TaskItem]] = [:]
+    var subtaskProgressByParent: [String: (done: Int, total: Int)] = [:]
+
+    static func build(tasks: [TaskItem], tags: [TagItem], lists: [TaskListItem]) -> BoardIndex {
+        var idx = BoardIndex()
+        let activeTags = tags.filter { !$0.isDeleted }.sorted { $0.order < $1.order }
+        idx.liveTags = activeTags
+        idx.tagByID = Dictionary(uniqueKeysWithValues: activeTags.map { ($0.id, $0) })
+
+        let activeLists = lists.filter { !$0.isDeleted }.sorted { $0.order < $1.order }
+        if activeLists.isEmpty {
+            idx.liveLists = [TaskListItem(
+                id: TaskListItem.defaultID,
+                name: "提醒",
+                color: ListColor.orange.rawValue,
+                icon: ListIcon.list.rawValue,
+                order: 0,
+                updatedAt: 0,
+                deleted: false
+            )]
+        } else {
+            idx.liveLists = activeLists
+        }
+        idx.listByID = Dictionary(uniqueKeysWithValues: idx.liveLists.map { ($0.id, $0) })
+
+        let live = tasks.filter { !$0.isDeleted }
+        idx.liveTasks = live
+        idx.taskByID.reserveCapacity(live.count)
+
+        var active: [TaskItem] = []
+        var completed: [TaskItem] = []
+        var today: [TaskItem] = []
+        var scheduled: [TaskItem] = []
+        var flagged: [TaskItem] = []
+        var activeByList: [String: [TaskItem]] = [:]
+        var completedByList: [String: [TaskItem]] = [:]
+        var activeSubs: [String: [TaskItem]] = [:]
+        var progress: [String: (done: Int, total: Int)] = [:]
+
+        for t in live {
+            idx.taskByID[t.id] = t
+            if let pid = t.effectiveParentID {
+                var cur = progress[pid] ?? (0, 0)
+                cur.total += 1
+                if t.isDone { cur.done += 1 }
+                progress[pid] = cur
+            }
+            if t.isDone {
+                completed.append(t)
+                completedByList[t.effectiveListID, default: []].append(t)
+            } else {
+                active.append(t)
+                activeByList[t.effectiveListID, default: []].append(t)
+                if let pid = t.effectiveParentID {
+                    activeSubs[pid, default: []].append(t)
+                }
+                if DateHelper.isOverdue(t.dueAt) || DateHelper.isDueToday(t.dueAt) {
+                    today.append(t)
+                }
+                if t.dueAt?.isEmpty == false {
+                    scheduled.append(t)
+                }
+                if t.isFlagged {
+                    flagged.append(t)
+                }
+            }
+        }
+
+        scheduled.sort { ($0.dueAt ?? "") < ($1.dueAt ?? "") }
+        completed.sort { ($0.completedAt ?? 0) > ($1.completedAt ?? 0) }
+        for (lid, list) in completedByList {
+            completedByList[lid] = list.sorted { ($0.completedAt ?? 0) > ($1.completedAt ?? 0) }
+        }
+
+        idx.allActiveTasks = active
+        idx.completedTasks = completed
+        idx.todayTasks = today
+        idx.scheduledTasks = scheduled
+        idx.flaggedTasks = flagged
+        idx.activeByList = activeByList
+        idx.completedByList = completedByList
+        idx.activeSubtasksByParent = activeSubs
+        idx.subtaskProgressByParent = progress
+        return idx
+    }
+}
+
 @Observable
 @MainActor
 final class NavigatorStore {
@@ -87,6 +198,9 @@ final class NavigatorStore {
     var isSyncing: Bool = false
     var dataDirPath: String = ""
     var notificationState: NotificationPermissionState = .unknown
+
+    @ObservationIgnored
+    private var index = BoardIndex()
 
     var leadReminderMinutes: Int = UserDefaults.standard.integer(forKey: "todo.leadReminderMinutes") {
         didSet {
@@ -123,43 +237,127 @@ final class NavigatorStore {
     var showSettings: Bool = false
     var settingsTab: SettingsTab = .general
     var showCommandPalette: Bool = false
-    var previewImagePath: String?
 
+    // Multi-image Lightbox state (with backward-compatible single-path computed accessor)
+    var previewImagePaths: [String] = []
+    var previewImageIndex: Int = 0
+    var previewImagePath: String? {
+        get {
+            guard previewImagePaths.indices.contains(previewImageIndex) else { return nil }
+            return previewImagePaths[previewImageIndex]
+        }
+        set {
+            if let path = newValue {
+                previewImagePaths = [path]
+                previewImageIndex = 0
+            } else {
+                previewImagePaths = []
+                previewImageIndex = 0
+            }
+        }
+    }
+
+    func openImagePreview(paths: [String], initialIndex: Int = 0) {
+        guard !paths.isEmpty else { return }
+        previewImagePaths = paths
+        previewImageIndex = min(max(initialIndex, 0), paths.count - 1)
+    }
+
+    func closeImagePreview() {
+        previewImagePaths = []
+        previewImageIndex = 0
+    }
+
+    // Multi-step Undo/Redo stack + toast banner
     var undoBanner: UndoAction?
+    var undoStack: [UndoAction] = []
+    var redoStack: [UndoAction] = []
+    private let maxUndoDepth = 30
     private var undoTimer: Timer?
+
     private var pendingSaves: [String: Task<Void, Never>] = [:]
     private var pendingDrafts: [String: TaskItem] = [:]
+    private var notificationDebounceTask: Task<Void, Never>?
+    private var lastForegroundSyncAt: Date = .distantPast
+    private var activeObserver: NSObjectProtocol?
 
     private let bridge = CoreBridge.shared
     private let notifications = NotificationManager.shared
+    private let coreWriteQueue = DispatchQueue(label: "com.lele.todo.core-write", qos: .userInitiated)
 
-    var liveTasks: [TaskItem] {
-        tasks.filter { !$0.isDeleted }
+    var canUndo: Bool { !undoStack.isEmpty || undoBanner != nil }
+    var canRedo: Bool { !redoStack.isEmpty }
+
+    private func rebuildIndex() {
+        index = BoardIndex.build(tasks: tasks, tags: tags, lists: lists)
     }
 
-    var liveTags: [TagItem] {
-        tags.filter { !$0.isDeleted }.sorted { $0.order < $1.order }
-    }
-
-    var liveLists: [TaskListItem] {
-        let active = lists.filter { !$0.isDeleted }.sorted { $0.order < $1.order }
-        if active.isEmpty {
-            return [TaskListItem(
-                id: TaskListItem.defaultID,
-                name: "提醒",
-                color: ListColor.orange.rawValue,
-                icon: ListIcon.list.rawValue,
-                order: 0,
-                updatedAt: 0,
-                deleted: false
-            )]
+    private func sortTasksLikeCore(_ items: [TaskItem]) -> [TaskItem] {
+        items.sorted { a, b in
+            if a.isDone != b.isDone { return !a.isDone }
+            if a.isDone { return (a.completedAt ?? 0) > (b.completedAt ?? 0) }
+            if a.rank != b.rank { return a.rank < b.rank }
+            return a.createdAt < b.createdAt
         }
-        return active
     }
+
+    private func upsertLocalTasks(_ incoming: [TaskItem], sort: Bool = false) {
+        guard !incoming.isEmpty else { return }
+        var map = Dictionary(uniqueKeysWithValues: tasks.map { ($0.id, $0) })
+        for item in incoming {
+            map[item.id] = item
+        }
+        var next = Array(map.values)
+        if sort {
+            next = sortTasksLikeCore(next)
+        } else {
+            next = sortTasksLikeCore(next)
+        }
+        tasks = next
+        rebuildIndex()
+    }
+
+    private func upsertLocalLists(_ incoming: [TaskListItem]) {
+        guard !incoming.isEmpty else { return }
+        var map = Dictionary(uniqueKeysWithValues: lists.map { ($0.id, $0) })
+        for item in incoming {
+            map[item.id] = item
+        }
+        lists = Array(map.values).sorted {
+            if $0.order != $1.order { return $0.order < $1.order }
+            return $0.id < $1.id
+        }
+        rebuildIndex()
+    }
+
+    private func upsertLocalTags(_ incoming: [TagItem]) {
+        guard !incoming.isEmpty else { return }
+        var map = Dictionary(uniqueKeysWithValues: tags.map { ($0.id, $0) })
+        for item in incoming {
+            map[item.id] = item
+        }
+        tags = Array(map.values).sorted {
+            if $0.order != $1.order { return $0.order < $1.order }
+            return $0.id < $1.id
+        }
+        rebuildIndex()
+    }
+
+    var liveTasks: [TaskItem] { index.liveTasks }
+    var liveTags: [TagItem] { index.liveTags }
+    var liveLists: [TaskListItem] { index.liveLists }
 
     func list(for id: String?) -> TaskListItem {
         let target = (id?.isEmpty == false) ? id! : TaskListItem.defaultID
-        return liveLists.first(where: { $0.id == target }) ?? liveLists[0]
+        return index.listByID[target] ?? index.liveLists[0]
+    }
+
+    func tag(for id: String) -> TagItem? {
+        index.tagByID[id]
+    }
+
+    func task(for id: String) -> TaskItem? {
+        index.taskByID[id]
     }
 
     func bootstrap() {
@@ -184,6 +382,26 @@ final class NavigatorStore {
                 NSApp.activate(ignoringOtherApps: true)
             }
         )
+        GlobalHotkeyManager.shared.registerOptionSpace { [weak self] in
+            guard let self else { return }
+            QuickCapturePanelController.shared.toggle(store: self)
+        }
+        if activeObserver == nil {
+            activeObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.didBecomeActiveNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    let now = Date()
+                    if now.timeIntervalSince(self.lastForegroundSyncAt) > 5.0 {
+                        self.lastForegroundSyncAt = now
+                        self.syncNow()
+                    }
+                }
+            }
+        }
         refreshSystemChrome()
     }
 
@@ -206,6 +424,7 @@ final class NavigatorStore {
         self.tasks = state.tasks
         self.tags = state.tags
         self.lists = state.lists ?? []
+        rebuildIndex()
         refreshSystemChrome()
     }
 
@@ -213,11 +432,19 @@ final class NavigatorStore {
         if event.type == "status", let status = event.status {
             self.syncStatus = status
         } else if event.type == "rows" {
-            reload()
+            let hasDelta = !(event.tasks ?? []).isEmpty || !(event.tags ?? []).isEmpty || !(event.lists ?? []).isEmpty
+            if hasDelta {
+                if let ts = event.tasks, !ts.isEmpty { upsertLocalTasks(ts) }
+                if let tgs = event.tags, !tgs.isEmpty { upsertLocalTags(tgs) }
+                if let ls = event.lists, !ls.isEmpty { upsertLocalLists(ls) }
+                refreshSystemChrome(rescheduleNotifications: !(event.tasks ?? []).isEmpty)
+            } else {
+                reload()
+            }
         }
     }
 
-    // MARK: - Smart Lists & Counts
+    // MARK: - Smart Lists & Counts (O(1) Indexed)
 
     func matchesSearch(_ task: TaskItem) -> Bool {
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -231,7 +458,7 @@ final class NavigatorStore {
             return true
         }
         for tid in task.tagIds {
-            if let tag = liveTags.first(where: { $0.id == tid }),
+            if let tag = index.tagByID[tid],
                tag.label.lowercased().contains(q) {
                 return true
             }
@@ -239,66 +466,49 @@ final class NavigatorStore {
         return false
     }
 
-    var todayTasks: [TaskItem] {
-        liveTasks.filter { !$0.isDone && (DateHelper.isOverdue($0.dueAt) || DateHelper.isDueToday($0.dueAt)) }
-    }
-
-    var scheduledTasks: [TaskItem] {
-        liveTasks.filter { !$0.isDone && ($0.dueAt?.isEmpty == false) }
-            .sorted { ($0.dueAt ?? "") < ($1.dueAt ?? "") }
-    }
-
-    var allActiveTasks: [TaskItem] {
-        liveTasks.filter { !$0.isDone }
-    }
-
-    var flaggedTasks: [TaskItem] {
-        liveTasks.filter { !$0.isDone && $0.isFlagged }
-    }
-
-    var completedTasks: [TaskItem] {
-        liveTasks.filter { $0.isDone }
-            .sorted { ($0.completedAt ?? 0) > ($1.completedAt ?? 0) }
-    }
+    var todayTasks: [TaskItem] { index.todayTasks }
+    var scheduledTasks: [TaskItem] { index.scheduledTasks }
+    var allActiveTasks: [TaskItem] { index.allActiveTasks }
+    var flaggedTasks: [TaskItem] { index.flaggedTasks }
+    var completedTasks: [TaskItem] { index.completedTasks }
 
     func activeTasks(in listID: String) -> [TaskItem] {
-        liveTasks.filter { !$0.isDone && $0.effectiveListID == listID }
+        index.activeByList[listID] ?? []
     }
 
     func completedTasks(in listID: String) -> [TaskItem] {
-        liveTasks.filter { $0.isDone && $0.effectiveListID == listID }
-            .sorted { ($0.completedAt ?? 0) > ($1.completedAt ?? 0) }
+        index.completedByList[listID] ?? []
     }
 
     func activeTasks(forTag tagID: String) -> [TaskItem] {
-        liveTasks.filter { !$0.isDone && $0.tagIds.contains(tagID) }
+        allActiveTasks.filter { $0.tagIds.contains(tagID) }
     }
 
     func allTaggedActiveTasks() -> [TaskItem] {
-        liveTasks.filter { !$0.isDone && !$0.tagIds.isEmpty }
+        allActiveTasks.filter { !$0.tagIds.isEmpty }
     }
 
-    var todayCount: Int { todayTasks.count }
-    var scheduledCount: Int { scheduledTasks.count }
-    var allActiveCount: Int { allActiveTasks.count }
-    var flaggedCount: Int { flaggedTasks.count }
+    var todayCount: Int { index.todayTasks.count }
+    var scheduledCount: Int { index.scheduledTasks.count }
+    var allActiveCount: Int { index.allActiveTasks.count }
+    var flaggedCount: Int { index.flaggedTasks.count }
 
     var completedCountForCurrentSection: Int {
         switch section {
         case .all, .completed:
             return completedTasks.count
         case .today:
-            return liveTasks.filter { $0.isDone && DateHelper.isCompletedToday($0.completedAt) }.count
+            return completedTasks.filter { DateHelper.isCompletedToday($0.completedAt) }.count
         case .scheduled:
-            return liveTasks.filter { $0.isDone && ($0.dueAt?.isEmpty == false) }.count
+            return completedTasks.filter { $0.dueAt?.isEmpty == false }.count
         case .flagged:
-            return liveTasks.filter { $0.isDone && $0.isFlagged }.count
+            return completedTasks.filter { $0.isFlagged }.count
         case .list(let id):
             return completedTasks(in: id).count
         case .allTags:
-            return liveTasks.filter { $0.isDone && !$0.tagIds.isEmpty }.count
+            return completedTasks.filter { !$0.tagIds.isEmpty }.count
         case .tag(let id):
-            return liveTasks.filter { $0.isDone && $0.tagIds.contains(id) }.count
+            return completedTasks.filter { $0.tagIds.contains(id) }.count
         }
     }
 
@@ -307,22 +517,17 @@ final class NavigatorStore {
         case .all, .completed:
             return completedTasks
         case .today:
-            return liveTasks.filter { $0.isDone && DateHelper.isCompletedToday($0.completedAt) }
-                .sorted { ($0.completedAt ?? 0) > ($1.completedAt ?? 0) }
+            return completedTasks.filter { DateHelper.isCompletedToday($0.completedAt) }
         case .scheduled:
-            return liveTasks.filter { $0.isDone && ($0.dueAt?.isEmpty == false) }
-                .sorted { ($0.completedAt ?? 0) > ($1.completedAt ?? 0) }
+            return completedTasks.filter { $0.dueAt?.isEmpty == false }
         case .flagged:
-            return liveTasks.filter { $0.isDone && $0.isFlagged }
-                .sorted { ($0.completedAt ?? 0) > ($1.completedAt ?? 0) }
+            return completedTasks.filter { $0.isFlagged }
         case .list(let id):
             return completedTasks(in: id)
         case .allTags:
-            return liveTasks.filter { $0.isDone && !$0.tagIds.isEmpty }
-                .sorted { ($0.completedAt ?? 0) > ($1.completedAt ?? 0) }
+            return completedTasks.filter { !$0.tagIds.isEmpty }
         case .tag(let id):
-            return liveTasks.filter { $0.isDone && $0.tagIds.contains(id) }
-                .sorted { ($0.completedAt ?? 0) > ($1.completedAt ?? 0) }
+            return completedTasks.filter { $0.tagIds.contains(id) }
         }
     }
 
@@ -376,21 +581,31 @@ final class NavigatorStore {
         pendingSaves.removeValue(forKey: id)?.cancel()
         guard let draft = pendingDrafts.removeValue(forKey: id) else { return }
         publishDraft(draft)
-        bridge.saveTask(draft)
+        saveTaskAsync(draft)
     }
 
     private func editableTask(id: String) -> TaskItem? {
         if let draft = pendingDrafts[id] { return draft }
-        return liveTasks.first(where: { $0.id == id })
+        return index.taskByID[id]
     }
 
     private func publishDraft(_ draft: TaskItem) {
         if let idx = tasks.firstIndex(where: { $0.id == draft.id }) {
             tasks[idx] = draft
+        } else {
+            tasks.append(draft)
+        }
+        rebuildIndex()
+    }
+
+    private func saveTaskAsync(_ task: TaskItem) {
+        coreWriteQueue.async {
+            _ = CoreBridge.shared.saveTask(task)
         }
     }
 
     func toggleCollapse(parentID: String) {
+        MacHaptics.levelChange()
         if collapsedParentIDs.contains(parentID) {
             collapsedParentIDs.remove(parentID)
         } else {
@@ -403,13 +618,11 @@ final class NavigatorStore {
     }
 
     func activeSubtasks(of parentID: String) -> [TaskItem] {
-        liveTasks.filter { !$0.isDone && $0.effectiveParentID == parentID }
+        index.activeSubtasksByParent[parentID] ?? []
     }
 
     func subtaskProgress(of parentID: String) -> (done: Int, total: Int) {
-        let kids = liveTasks.filter { $0.effectiveParentID == parentID }
-        guard !kids.isEmpty else { return (0, 0) }
-        return (kids.filter(\.isDone).count, kids.count)
+        index.subtaskProgressByParent[parentID] ?? (0, 0)
     }
 
     func toggleMultiSelect(_ id: String) {
@@ -434,6 +647,7 @@ final class NavigatorStore {
         guard !ids.isEmpty else { return }
         for id in ids { moveTaskToList(id: id, listID: listID) }
         selectedTaskIDs.removeAll()
+        MacHaptics.tap()
     }
 
     func batchSetDue(_ dueAt: String?) {
@@ -446,19 +660,63 @@ final class NavigatorStore {
             }
         }
         selectedTaskIDs.removeAll()
+        MacHaptics.tap()
     }
 
     func batchDelete() {
         let ids = Array(selectedTaskIDs)
         guard !ids.isEmpty else { return }
         selectedTaskIDs.removeAll()
-        for id in ids { deleteTask(id: id) }
+        var allDeleted: [String] = []
+        for id in ids {
+            guard index.taskByID[id] != nil else { continue }
+            let childIDs = liveTasks.filter { $0.effectiveParentID == id }.map(\.id)
+            allDeleted.append(id)
+            allDeleted.append(contentsOf: childIDs)
+        }
+        let uniqueDeleted = Array(Set(allDeleted))
+        guard !uniqueDeleted.isEmpty else { return }
+        setDeletedBatch(uniqueDeleted, deleted: true)
+        MacHaptics.tap()
+        pushUndo(
+            message: "已删除 \(ids.count) 项提醒事项",
+            undo: { [weak self] in self?.setDeletedBatch(uniqueDeleted, deleted: false) },
+            redo: { [weak self] in self?.setDeletedBatch(uniqueDeleted, deleted: true) }
+        )
+    }
+
+    private func setDeletedBatch(_ ids: [String], deleted: Bool) {
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        var changed: [TaskItem] = []
+        for targetID in ids {
+            pendingSaves.removeValue(forKey: targetID)?.cancel()
+            pendingDrafts.removeValue(forKey: targetID)
+            if deleted {
+                if selectedTaskID == targetID { selectedTaskID = nil }
+                if editingTaskID == targetID { editingTaskID = nil }
+                if inspectorTaskID == targetID { inspectorTaskID = nil }
+            }
+            if var t = tasks.first(where: { $0.id == targetID }) {
+                t.deleted = deleted
+                t.updatedAt = now
+                if t.stamps == nil { t.stamps = [:] }
+                t.stamps?["deleted"] = now
+                changed.append(t)
+            }
+        }
+        upsertLocalTasks(changed)
+        refreshSystemChrome(rescheduleNotifications: true)
+        coreWriteQueue.async {
+            for targetID in ids {
+                CoreBridge.shared.deleteTask(id: targetID, deleted: deleted)
+            }
+        }
     }
 
     func reorderTask(draggedID: String, beforeTargetID targetID: String) {
         guard draggedID != targetID,
-              let dragged = liveTasks.first(where: { $0.id == draggedID }),
-              let target = liveTasks.first(where: { $0.id == targetID }),
+              let dragged = index.taskByID[draggedID],
+              let target = index.taskByID[targetID],
               !dragged.isDone, !target.isDone else { return }
         let targetListID = target.effectiveListID
         let targetParentID = target.effectiveParentID
@@ -477,7 +735,8 @@ final class NavigatorStore {
         } else {
             newRank = target.rank - 100
         }
-        patchTask(id: draggedID, rescheduleNotifications: false) { t, now in
+        MacHaptics.align()
+        patchTask(id: draggedID, rescheduleNotifications: false, resort: true) { t, now in
             t.listId = targetListID
             t.parentId = targetParentID
             t.rank = newRank
@@ -485,22 +744,22 @@ final class NavigatorStore {
             t.stamps?["parentId"] = now
             t.stamps?["rank"] = now
         }
-        reload()
     }
 
     func toggleCompleteAnimated(id: String) {
-        guard let task = liveTasks.first(where: { $0.id == id }) else { return }
+        guard let task = index.taskByID[id] else { return }
         if task.isDone {
             toggleComplete(id: id, forceDone: false)
             return
         }
         if completingTaskIDs.contains(id) { return }
+        MacHaptics.tap()
         completingTaskIDs.insert(id)
         if editingTaskID == id {
             endEditing(keepSelection: false)
         }
         Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 380_000_000)
+            try? await Task.sleep(nanoseconds: 340_000_000)
             guard let self else { return }
             self.completingTaskIDs.remove(id)
             self.toggleComplete(id: id, forceDone: true)
@@ -559,7 +818,7 @@ final class NavigatorStore {
         guard let raw = try? String(contentsOf: snap.url, encoding: .utf8), !raw.isEmpty else { return }
         bridge.importJSON(raw)
         reload()
-        showUndo(message: "已从快照 \(snap.dateLabel) 合并恢复数据") {}
+        showToast(message: "已从快照 \(snap.dateLabel) 合并恢复数据")
     }
 
     private func sortTopLevel(_ items: [TaskItem]) -> [TaskItem] {
@@ -609,7 +868,7 @@ final class NavigatorStore {
 
         var completedChildrenByParent: [String: [TaskItem]] = [:]
         if includeCompletedChildren {
-            for task in liveTasks where task.isDone {
+            for task in completedTasks {
                 if let pid = task.effectiveParentID,
                    !idSet.contains(task.id),
                    let parent = byID[pid],
@@ -682,7 +941,7 @@ final class NavigatorStore {
     }
 
     func canIndentTask(id: String) -> Bool {
-        guard let task = liveTasks.first(where: { $0.id == id }),
+        guard let task = index.taskByID[id],
               !task.isDone,
               task.effectiveParentID == nil,
               activeSubtasks(of: id).isEmpty else {
@@ -695,7 +954,7 @@ final class NavigatorStore {
 
     func indentTask(id: String) {
         guard canIndentTask(id: id),
-              let task = liveTasks.first(where: { $0.id == id }) else { return }
+              let task = index.taskByID[id] else { return }
         let listTasks = activeTasks(in: task.effectiveListID)
         let topLevel = listTasks.filter { $0.effectiveParentID == nil }
         guard let idx = topLevel.firstIndex(where: { $0.id == id }), idx > 0 else { return }
@@ -703,25 +962,25 @@ final class NavigatorStore {
         let existingKids = listTasks.filter { $0.effectiveParentID == newParent.id }
         let nextRank = (existingKids.map(\.rank).max() ?? newParent.rank) + 100
 
+        MacHaptics.align()
         collapsedParentIDs.remove(newParent.id)
-        patchTask(id: id, rescheduleNotifications: false) { t, now in
+        patchTask(id: id, rescheduleNotifications: false, resort: true) { t, now in
             t.parentId = newParent.id
             t.rank = nextRank
             t.stamps?["parentId"] = now
             t.stamps?["rank"] = now
         }
-        reload()
         selectedTaskID = id
     }
 
     func canOutdentTask(id: String) -> Bool {
-        guard let task = liveTasks.first(where: { $0.id == id }),
+        guard let task = index.taskByID[id],
               !task.isDone else { return false }
         return task.effectiveParentID != nil
     }
 
     func outdentTask(id: String) {
-        guard let task = liveTasks.first(where: { $0.id == id }),
+        guard let task = index.taskByID[id],
               !task.isDone,
               let oldParentID = task.effectiveParentID else { return }
         let listTasks = activeTasks(in: task.effectiveListID)
@@ -739,13 +998,13 @@ final class NavigatorStore {
             newRank = (liveTasks.map(\.rank).max() ?? 0) + 1000
         }
 
-        patchTask(id: id, rescheduleNotifications: false) { t, now in
+        MacHaptics.align()
+        patchTask(id: id, rescheduleNotifications: false, resort: true) { t, now in
             t.parentId = nil
             t.rank = newRank
             t.stamps?["parentId"] = now
             t.stamps?["rank"] = now
         }
-        reload()
         selectedTaskID = id
     }
 
@@ -828,7 +1087,7 @@ final class NavigatorStore {
         selectTask(ids[next])
     }
 
-    // MARK: - Task Mutations
+    // MARK: - Task Mutations (Optimistic + Incremental, Zero Main-Thread Full Reload)
 
     @discardableResult
     func createInlineTask(
@@ -837,10 +1096,11 @@ final class NavigatorStore {
         title: String = "",
         dueAt: String? = nil,
         flagged: Bool = false,
-        tagIds: [String] = []
+        tagIds: [String] = [],
+        focusInline: Bool = true
     ) -> TaskItem {
         let targetListID: String
-        if let parentID, let parent = liveTasks.first(where: { $0.id == parentID }) {
+        if let parentID, let parent = index.taskByID[parentID] {
             targetListID = parent.effectiveListID
             collapsedParentIDs.remove(parentID)
         } else if let listID, !listID.isEmpty {
@@ -862,7 +1122,7 @@ final class NavigatorStore {
         let nextRank: Double
         if let parentID {
             let kids = activeSubtasks(of: parentID)
-            let parentRank = liveTasks.first(where: { $0.id == parentID })?.rank ?? 0
+            let parentRank = index.taskByID[parentID]?.rank ?? 0
             nextRank = (kids.map(\.rank).max() ?? parentRank) + 100
         } else {
             nextRank = (liveTasks.map(\.rank).max() ?? 0) + 1000
@@ -894,30 +1154,32 @@ final class NavigatorStore {
                 "dueAt": now, "repeatRule": now, "rank": now, "deleted": now
             ]
         )
-        let saved = bridge.saveTask(item)
-        reload()
-        selectedTaskID = saved.id
-        editingTaskID = saved.id
-        focusRequest = TaskFocusRequest(taskID: saved.id, field: .title)
-        return saved
+        upsertLocalTasks([item], sort: true)
+        saveTaskAsync(item)
+        refreshSystemChrome(rescheduleNotifications: effectiveDue != nil)
+        if focusInline {
+            selectedTaskID = item.id
+            editingTaskID = item.id
+            focusRequest = TaskFocusRequest(taskID: item.id, field: .title)
+        }
+        return item
     }
 
     func commitInlineEditIfEmpty(id: String) {
-        guard let task = liveTasks.first(where: { $0.id == id }) else { return }
+        guard let task = index.taskByID[id] else { return }
         if task.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && task.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && task.subtasks.isEmpty
             && task.attachmentList.isEmpty
             && activeSubtasks(of: id).isEmpty {
-            bridge.deleteTask(id: id, deleted: true)
             if selectedTaskID == id { selectedTaskID = nil }
             if editingTaskID == id { editingTaskID = nil }
             if inspectorTaskID == id { inspectorTaskID = nil }
-            reload()
+            setDeletedBatch([id], deleted: true)
         }
     }
 
-    func patchTask(id: String, rescheduleNotifications: Bool = true, mutate: (inout TaskItem, Int64) -> Void) {
+    func patchTask(id: String, rescheduleNotifications: Bool = true, resort: Bool = false, mutate: (inout TaskItem, Int64) -> Void) {
         guard var task = editableTask(id: id) else { return }
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         if task.stamps == nil { task.stamps = [:] }
@@ -930,8 +1192,12 @@ final class NavigatorStore {
         }
         pendingSaves.removeValue(forKey: id)?.cancel()
         pendingDrafts.removeValue(forKey: id)
-        bridge.saveTask(task)
-        publishDraft(task)
+        if resort {
+            upsertLocalTasks([task], sort: true)
+        } else {
+            publishDraft(task)
+        }
+        saveTaskAsync(task)
         refreshSystemChrome(rescheduleNotifications: rescheduleNotifications)
     }
 
@@ -950,13 +1216,14 @@ final class NavigatorStore {
             try? await Task.sleep(nanoseconds: 300_000_000)
             guard !Task.isCancelled, let self else { return }
             self.pendingDrafts.removeValue(forKey: id)
-            let saved = self.bridge.saveTask(snapshot)
-            self.publishDraft(saved)
+            self.publishDraft(snapshot)
+            self.saveTaskAsync(snapshot)
             self.pendingSaves.removeValue(forKey: id)
         }
     }
 
     func toggleFlag(id: String) {
+        MacHaptics.tap()
         patchTask(id: id, rescheduleNotifications: false) { t, now in
             t.flagged = !t.isFlagged
             t.stamps?["flagged"] = now
@@ -971,7 +1238,7 @@ final class NavigatorStore {
     }
 
     func moveTaskToList(id: String, listID: String) {
-        guard let task = liveTasks.first(where: { $0.id == id }) else { return }
+        guard let task = index.taskByID[id] else { return }
         let children = liveTasks.filter { $0.effectiveParentID == id }
         patchTask(id: id, rescheduleNotifications: false) { t, now in
             t.listId = listID
@@ -991,22 +1258,62 @@ final class NavigatorStore {
 
     func toggleComplete(id: String, forceDone: Bool? = nil) {
         flushPendingSave(id: id)
-        guard let task = liveTasks.first(where: { $0.id == id }) else { return }
+        guard let task = index.taskByID[id] else { return }
         pendingSaves.removeValue(forKey: id)?.cancel()
         let nextDone = forceDone ?? !task.isDone
-        let saved = bridge.completeTask(id: id, done: nextDone)
-        let spawned = nextDone ? saved.first(where: { $0.id != id }) : nil
         if nextDone && editingTaskID == id { editingTaskID = nil }
         if nextDone && selectedTaskID == id { selectedTaskID = nil }
-        reload()
-        if nextDone {
-            showUndo(message: "已完成「\(task.title.isEmpty ? "未命名提醒" : task.title)」") { [weak self] in
+
+        // Optimistic local state update for instant responsiveness
+        var optimistic = task
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        optimistic.status = nextDone ? .done : .todo
+        optimistic.completedAt = nextDone ? now : 0
+        optimistic.updatedAt = now
+        if optimistic.stamps == nil { optimistic.stamps = [:] }
+        optimistic.stamps?["status"] = now
+        optimistic.stamps?["completedAt"] = now
+        upsertLocalTasks([optimistic], sort: true)
+        refreshSystemChrome(rescheduleNotifications: true)
+
+        coreWriteQueue.async { [weak self] in
+            let saved = CoreBridge.shared.completeTask(id: id, done: nextDone)
+            let spawnedIDs = nextDone ? saved.filter { $0.id != id }.map(\.id) : []
+            Task { @MainActor [weak self] in
                 guard let self else { return }
-                _ = self.bridge.completeTask(id: id, done: false)
-                if let spawned {
-                    self.bridge.deleteTask(id: spawned.id, deleted: true)
+                if !saved.isEmpty {
+                    self.upsertLocalTasks(saved, sort: true)
+                    self.refreshSystemChrome(rescheduleNotifications: true)
                 }
-                self.reload()
+                if nextDone {
+                    let titleLabel = task.title.isEmpty ? "未命名提醒" : task.title
+                    self.pushUndo(
+                        message: "已完成「\(titleLabel)」",
+                        undo: { [weak self] in
+                            guard let self else { return }
+                            self.applyCompleteUndo(id: id, spawnedIDs: spawnedIDs)
+                        },
+                        redo: { [weak self] in
+                            self?.toggleComplete(id: id, forceDone: true)
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    private func applyCompleteUndo(id: String, spawnedIDs: [String]) {
+        if !spawnedIDs.isEmpty {
+            setDeletedBatch(spawnedIDs, deleted: true)
+        }
+        coreWriteQueue.async { [weak self] in
+            let saved = CoreBridge.shared.completeTask(id: id, done: false)
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if !saved.isEmpty {
+                    self.upsertLocalTasks(saved, sort: true)
+                    self.refreshSystemChrome(rescheduleNotifications: true)
+                }
             }
         }
     }
@@ -1018,40 +1325,35 @@ final class NavigatorStore {
         } else {
             listFilter = nil
         }
-        let cleared = bridge.clearCompleted(listID: listFilter)
-        guard !cleared.isEmpty else { return }
-        reload()
-        let clearedIDs = cleared.map(\.id)
-        showUndo(message: "已清除 \(cleared.count) 项已完成提醒") { [weak self] in
-            guard let self else { return }
-            for id in clearedIDs {
-                self.bridge.deleteTask(id: id, deleted: false)
+        coreWriteQueue.async { [weak self] in
+            let cleared = CoreBridge.shared.clearCompleted(listID: listFilter)
+            guard !cleared.isEmpty else { return }
+            let clearedIDs = cleared.map(\.id)
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.upsertLocalTasks(cleared, sort: true)
+                self.refreshSystemChrome(rescheduleNotifications: true)
+                self.pushUndo(
+                    message: "已清除 \(cleared.count) 项已完成提醒",
+                    undo: { [weak self] in self?.setDeletedBatch(clearedIDs, deleted: false) },
+                    redo: { [weak self] in self?.setDeletedBatch(clearedIDs, deleted: true) }
+                )
             }
-            self.reload()
         }
     }
 
     func deleteTask(id: String) {
-        guard let task = liveTasks.first(where: { $0.id == id }) else { return }
+        guard let task = index.taskByID[id] else { return }
         let childIDs = liveTasks.filter { $0.effectiveParentID == id }.map(\.id)
         let allDeletedIDs = [id] + childIDs
-        if let sel = selectedTaskID, allDeletedIDs.contains(sel) { selectedTaskID = nil }
-        if let ed = editingTaskID, allDeletedIDs.contains(ed) { editingTaskID = nil }
-        if let ins = inspectorTaskID, allDeletedIDs.contains(ins) { inspectorTaskID = nil }
-        for targetID in allDeletedIDs {
-            pendingSaves.removeValue(forKey: targetID)?.cancel()
-            pendingDrafts.removeValue(forKey: targetID)
-            bridge.deleteTask(id: targetID, deleted: true)
-        }
-        reload()
+        setDeletedBatch(allDeletedIDs, deleted: true)
+        MacHaptics.tap()
         let suffix = childIDs.isEmpty ? "" : "及 \(childIDs.count) 项子任务"
-        showUndo(message: "已删除「\(task.title.isEmpty ? "未命名提醒" : task.title)」\(suffix)") { [weak self] in
-            guard let self else { return }
-            for targetID in allDeletedIDs {
-                self.bridge.deleteTask(id: targetID, deleted: false)
-            }
-            self.reload()
-        }
+        pushUndo(
+            message: "已删除「\(task.title.isEmpty ? "未命名提醒" : task.title)」\(suffix)",
+            undo: { [weak self] in self?.setDeletedBatch(allDeletedIDs, deleted: false) },
+            redo: { [weak self] in self?.setDeletedBatch(allDeletedIDs, deleted: true) }
+        )
     }
 
     func snoozeTask(id: String, hours: Int) {
@@ -1061,7 +1363,6 @@ final class NavigatorStore {
             t.dueAt = formatted
             t.stamps?["dueAt"] = now
         }
-        reload()
     }
 
     // MARK: - Lists
@@ -1080,38 +1381,58 @@ final class NavigatorStore {
             updatedAt: now,
             deleted: false
         )
-        let saved = bridge.saveList(list)
-        reload()
-        section = .list(saved.id)
+        upsertLocalLists([list])
+        section = .list(list.id)
+        coreWriteQueue.async {
+            _ = CoreBridge.shared.saveList(list)
+        }
     }
 
     func updateList(_ list: TaskListItem) {
         var copy = list
         copy.updatedAt = Int64(Date().timeIntervalSince1970 * 1000)
-        bridge.saveList(copy)
-        reload()
+        upsertLocalLists([copy])
+        coreWriteQueue.async {
+            _ = CoreBridge.shared.saveList(copy)
+        }
     }
 
     func deleteList(id: String) {
         guard liveLists.count > 1 else { return }
-        bridge.deleteList(id: id)
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        if var l = lists.first(where: { $0.id == id }) {
+            l.deleted = true
+            l.updatedAt = now
+            upsertLocalLists([l])
+        }
+        let affected = liveTasks.filter { $0.effectiveListID == id }.map(\.id)
+        if !affected.isEmpty {
+            setDeletedBatch(affected, deleted: true)
+        }
         if case .list(let cur) = section, cur == id {
             section = .all
         }
-        reload()
+        coreWriteQueue.async {
+            CoreBridge.shared.deleteList(id: id)
+        }
     }
 
     // MARK: - Attachments
 
     func attachImage(to taskID: String, data: Data, ext: String = "png") {
-        let name = bridge.saveAsset(data: data, ext: ext)
-        guard !name.isEmpty else { return }
-        patchTask(id: taskID, rescheduleNotifications: false) { t, now in
-            var list = t.attachmentList
-            guard list.count < 6, !list.contains(name) else { return }
-            list.append(name)
-            t.attachments = list
-            t.stamps?["attachments"] = now
+        coreWriteQueue.async { [weak self] in
+            let name = CoreBridge.shared.saveAsset(data: data, ext: ext)
+            guard !name.isEmpty else { return }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.patchTask(id: taskID, rescheduleNotifications: false) { t, now in
+                    var list = t.attachmentList
+                    guard list.count < 6, !list.contains(name) else { return }
+                    list.append(name)
+                    t.attachments = list
+                    t.stamps?["attachments"] = now
+                }
+            }
         }
     }
 
@@ -1142,23 +1463,45 @@ final class NavigatorStore {
             updatedAt: now,
             deleted: false
         )
-        bridge.saveTag(tag)
-        reload()
+        upsertLocalTags([tag])
+        coreWriteQueue.async {
+            _ = CoreBridge.shared.saveTag(tag)
+        }
     }
 
     func updateTag(_ tag: TagItem) {
         var copy = tag
         copy.updatedAt = Int64(Date().timeIntervalSince1970 * 1000)
-        bridge.saveTag(copy)
-        reload()
+        upsertLocalTags([copy])
+        coreWriteQueue.async {
+            _ = CoreBridge.shared.saveTag(copy)
+        }
     }
 
     func deleteTag(id: String) {
-        bridge.deleteTag(id: id)
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        if var tg = tags.first(where: { $0.id == id }) {
+            tg.deleted = true
+            tg.updatedAt = now
+            upsertLocalTags([tg])
+        }
+        var updatedTasks: [TaskItem] = []
+        for var t in liveTasks where t.tagIds.contains(id) {
+            t.tagIds.removeAll { $0 == id }
+            t.updatedAt = now
+            if t.stamps == nil { t.stamps = [:] }
+            t.stamps?["tagIds"] = now
+            updatedTasks.append(t)
+        }
+        if !updatedTasks.isEmpty {
+            upsertLocalTasks(updatedTasks)
+        }
         if case .tag(let active) = section, active == id {
             section = .all
         }
-        reload()
+        coreWriteQueue.async {
+            CoreBridge.shared.deleteTag(id: id)
+        }
     }
 
     // MARK: - Sync & Export
@@ -1211,8 +1554,13 @@ final class NavigatorStore {
     }
 
     func syncNow() {
-        bridge.syncNow()
-        syncStatus = bridge.syncStatus()
+        coreWriteQueue.async { [weak self] in
+            CoreBridge.shared.syncNow()
+            let st = CoreBridge.shared.syncStatus()
+            Task { @MainActor [weak self] in
+                self?.syncStatus = st
+            }
+        }
     }
 
     var syncBadgeInfo: (color: Color, label: String, detail: String) {
@@ -1247,21 +1595,38 @@ final class NavigatorStore {
     func importJSON(_ raw: String) {
         bridge.importJSON(raw)
         reload()
-        showUndo(message: "已合并剪贴板中的 JSON 数据") {}
+        showToast(message: "已合并剪贴板中的 JSON 数据")
     }
 
     func copyMarkdownExport() {
         let md = bridge.exportMarkdown()
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(md, forType: .string)
-        showUndo(message: "已复制 Markdown 导出内容到剪贴板") {}
+        showToast(message: "已复制 Markdown 导出内容到剪贴板")
     }
 
-    // MARK: - Undo & System Chrome
+    // MARK: - Multi-Step Undo / Redo & System Chrome
 
-    private func showUndo(message: String, perform: @escaping () -> Void) {
+    private func showToast(message: String) {
         undoTimer?.invalidate()
-        undoBanner = UndoAction(message: message, perform: perform)
+        undoBanner = UndoAction(message: message, perform: {}, redo: nil)
+        scheduleUndoBannerDismiss()
+    }
+
+    private func pushUndo(message: String, undo: @escaping () -> Void, redo: (() -> Void)? = nil) {
+        let action = UndoAction(message: message, perform: undo, redo: redo)
+        undoStack.append(action)
+        if undoStack.count > maxUndoDepth {
+            undoStack.removeFirst(undoStack.count - maxUndoDepth)
+        }
+        redoStack.removeAll()
+        undoTimer?.invalidate()
+        undoBanner = action
+        scheduleUndoBannerDismiss()
+    }
+
+    private func scheduleUndoBannerDismiss() {
+        undoTimer?.invalidate()
         undoTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: false) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.undoBanner = nil
@@ -1271,9 +1636,27 @@ final class NavigatorStore {
 
     func triggerUndo() {
         undoTimer?.invalidate()
-        let action = undoBanner
         undoBanner = nil
-        action?.perform()
+        guard let action = undoStack.popLast() else { return }
+        action.perform()
+        if action.redo != nil {
+            redoStack.append(action)
+            if redoStack.count > maxUndoDepth {
+                redoStack.removeFirst(redoStack.count - maxUndoDepth)
+            }
+        }
+        MacHaptics.tap()
+        showToast(message: "已撤销（剩余 \(undoStack.count) 步）")
+    }
+
+    func triggerRedo() {
+        undoTimer?.invalidate()
+        undoBanner = nil
+        guard let action = redoStack.popLast(), let redo = action.redo else { return }
+        redo()
+        undoStack.append(action)
+        MacHaptics.tap()
+        showToast(message: "已重做")
     }
 
     func dismissUndo() {
@@ -1319,15 +1702,22 @@ final class NavigatorStore {
 
     func sendTestNotification() {
         notifications.sendTest()
-        showUndo(message: "已发送测试通知，2 秒后送达") {}
+        showToast(message: "已发送测试通知，2 秒后送达")
     }
 
     private func refreshSystemChrome(rescheduleNotifications: Bool = true) {
         let count = todayCount
         NSApplication.shared.dockTile.badgeLabel = count == 0 ? nil : (count > 99 ? "99+" : "\(count)")
         if rescheduleNotifications {
-            notifications.reschedule(tasks: liveTasks, leadMinutes: leadReminderMinutes)
-            refreshNotificationStatus()
+            notificationDebounceTask?.cancel()
+            let snapshotTasks = liveTasks
+            let lead = leadReminderMinutes
+            notificationDebounceTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 800_000_000)
+                guard !Task.isCancelled, let self else { return }
+                self.notifications.reschedule(tasks: snapshotTasks, leadMinutes: lead)
+                self.refreshNotificationStatus()
+            }
         }
     }
 }

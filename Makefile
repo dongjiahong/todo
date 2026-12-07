@@ -13,15 +13,7 @@ MAC_LIB_DIR := macos/Lib
 ANDROID_LIBS_DIR := android/app/libs
 GRADLE := $(shell if [ -x android/gradlew ]; then echo "./gradlew"; else echo "gradle"; fi)
 
-# Prefer an SDK that does not require Xcode-only SwiftUIMacros plugin when using CommandLineTools
-MAC_SDK := $(shell \
-	for p in \
-		/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk \
-		/Library/Developer/CommandLineTools/SDKs/MacOSX15.sdk \
-		/Library/Developer/CommandLineTools/SDKs/MacOSX14.4.sdk; do \
-		if [ -d "$$p" ]; then echo "$$p"; exit 0; fi; \
-	done; \
-	xcrun --show-sdk-path)
+MAC_SDK := $(shell xcrun --show-sdk-path)
 
 help: ## 显示所有可用命令与说明
 	@printf "\n\033[1m$(APP_NAME) 构建与发版命令\033[0m\n\n"
@@ -58,7 +50,7 @@ macos-bin: ## 仅重新编译 SwiftUI 二进制（复用已有 libnavigator_core
 		-I macos/Sources/CNavigatorCore \
 		macos/Sources/Navigator/*.swift \
 		-L $(MAC_LIB_DIR) -lnavigator_core \
-		-framework CoreFoundation -framework Security -framework UserNotifications -framework AppKit -framework SwiftUI \
+		-framework CoreFoundation -framework Security -framework UserNotifications -framework AppKit -framework SwiftUI -framework Carbon \
 		-lresolv \
 		-o build/bin/$(APP_NAME)
 

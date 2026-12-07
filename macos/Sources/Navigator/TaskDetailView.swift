@@ -15,7 +15,7 @@ struct TaskInspectorPopover: View {
     @State private var showTagPicker: Bool = false
 
     private var task: TaskItem? {
-        store.liveTasks.first { $0.id == taskID }
+        store.task(for: taskID)
     }
 
     var body: some View {
@@ -87,7 +87,7 @@ struct TaskInspectorPopover: View {
 
                     // Tags section
                     VStack(alignment: .leading, spacing: 6) {
-                        let taskTags = task.tagIds.compactMap { id in store.liveTags.first { $0.id == id } }
+                        let taskTags = task.tagIds.compactMap { store.tag(for: $0) }
                         if taskTags.isEmpty {
                             Button {
                                 showTagPicker.toggle()
@@ -317,28 +317,27 @@ struct TaskInspectorPopover: View {
                                 }
 
                                 if !task.attachmentList.isEmpty {
+                                    let pairs: [(name: String, path: String)] = task.attachmentList.compactMap { name in
+                                        guard let url = store.assetURL(for: name) else { return nil }
+                                        return (name, url.path)
+                                    }
+                                    let allPaths = pairs.map(\.path)
                                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 56), spacing: 6)], spacing: 6) {
-                                        ForEach(task.attachmentList, id: \.self) { name in
-                                            if let url = store.assetURL(for: name), let img = NSImage(contentsOf: url) {
-                                                ZStack(alignment: .topTrailing) {
-                                                    Image(nsImage: img)
-                                                        .resizable()
-                                                        .scaledToFill()
-                                                        .frame(width: 56, height: 56)
-                                                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                                        .onTapGesture {
-                                                            store.previewImagePath = url.path
-                                                        }
-                                                    Button {
-                                                        store.removeAttachment(from: taskID, name: name)
-                                                    } label: {
-                                                        Image(systemName: "xmark.circle.fill")
-                                                            .font(.system(size: 13))
-                                                            .foregroundStyle(.white, .black.opacity(0.65))
+                                        ForEach(Array(pairs.enumerated()), id: \.element.name) { idx, pair in
+                                            ZStack(alignment: .topTrailing) {
+                                                CachedThumbnailView(path: pair.path, size: 56, cornerRadius: 6)
+                                                    .onTapGesture {
+                                                        store.openImagePreview(paths: allPaths, initialIndex: idx)
                                                     }
-                                                    .buttonStyle(.plain)
-                                                    .offset(x: 3, y: -3)
+                                                Button {
+                                                    store.removeAttachment(from: taskID, name: pair.name)
+                                                } label: {
+                                                    Image(systemName: "xmark.circle.fill")
+                                                        .font(.system(size: 13))
+                                                        .foregroundStyle(.white, .black.opacity(0.65))
                                                 }
+                                                .buttonStyle(.plain)
+                                                .offset(x: 3, y: -3)
                                             }
                                         }
                                     }

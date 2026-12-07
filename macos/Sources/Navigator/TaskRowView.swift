@@ -40,7 +40,7 @@ struct TaskRowView: View {
     }
 
     private var taskTags: [TagItem] {
-        task.tagIds.compactMap { id in store.liveTags.first { $0.id == id } }
+        task.tagIds.compactMap { store.tag(for: $0) }
     }
 
     var body: some View {
@@ -119,9 +119,22 @@ struct TaskRowView: View {
             .padding(.leading, isSubtask ? 28 : 0)
             .padding(.vertical, 5)
             .padding(.horizontal, 6)
+            .overlay(alignment: .leading) {
+                if isSubtask {
+                    Rectangle()
+                        .fill(accentTint.opacity(0.22))
+                        .frame(width: 1.5)
+                        .padding(.leading, 14)
+                        .padding(.vertical, 4)
+                }
+            }
             .background(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(isSelected || isEditing ? Color.primary.opacity(0.085) : Color.clear)
+                    .fill(
+                        isSelected || isEditing
+                            ? Color.primary.opacity(0.085)
+                            : (hovered ? Color.primary.opacity(0.035) : Color.clear)
+                    )
             )
             .contentShape(Rectangle())
             .onTapGesture {
@@ -132,8 +145,10 @@ struct TaskRowView: View {
                     store.selectTask(task.id)
                 }
             }
-            .opacity(isCompleting ? 0.42 : 1.0)
-            .animation(.easeOut(duration: 0.28), value: isCompleting)
+            .scaleEffect(isCompleting ? 0.985 : 1.0, anchor: .leading)
+            .opacity(isCompleting ? 0.35 : 1.0)
+            .animation(.spring(response: 0.24, dampingFraction: 0.82), value: isCompleting)
+            .animation(.easeOut(duration: 0.12), value: hovered)
 
             Divider()
                 .padding(.leading, isSubtask ? 58 : 30)
@@ -376,6 +391,67 @@ struct TaskRowView: View {
                 }
         }
 
+        // Live #tag autocomplete + quick-syntax preview while typing
+        if let tagQuery = QuickTitleParser.activeTagQuery(in: draftTitle) {
+            let matches = store.liveTags.filter { tag in
+                tagQuery.isEmpty || tag.label.lowercased().contains(tagQuery.lowercased())
+            }
+            if !matches.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 5) {
+                        ForEach(matches.prefix(6)) { tag in
+                            Button {
+                                draftTitle = QuickTitleParser.replacingActiveTagQuery(in: draftTitle, with: tag.label)
+                                MacHaptics.tap()
+                            } label: {
+                                Text("#\(tag.label)")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(tag.hue.color)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2.5)
+                                    .background(tag.hue.color.opacity(0.14), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .padding(.top, 2)
+            }
+        } else {
+            let parsed = QuickTitleParser.parse(draftTitle, tags: store.liveTags)
+            if parsed.priority != nil || parsed.dueAt != nil || !parsed.matchedTagIDs.isEmpty {
+                HStack(spacing: 5) {
+                    if let p = parsed.priority {
+                        Text("\(p.bangPrefix) \(p.label)优先")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(NavTheme.scheduledRed)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(NavTheme.scheduledRed.opacity(0.11), in: Capsule())
+                    }
+                    if let due = parsed.dueAt, let badge = DateHelper.dueBadge(due, settled: false) {
+                        Label(badge.text, systemImage: "calendar")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(NavTheme.accentBlue)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(NavTheme.accentBlue.opacity(0.11), in: Capsule())
+                    }
+                    ForEach(parsed.matchedTagIDs, id: \.self) { tid in
+                        if let tag = store.tag(for: tid) {
+                            Text("#\(tag.label)")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(tag.hue.color)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(tag.hue.color.opacity(0.11), in: Capsule())
+                        }
+                    }
+                }
+                .padding(.top, 2)
+            }
+        }
+
         // Multi-line Notes field (supports Shift+Return / Enter wrapping, 2...10 lines)
         TextField("备注（支持多行，点击下方图像可贴图）", text: $draftNotes, axis: .vertical)
             .font(.system(size: 12.5))
@@ -558,39 +634,34 @@ struct TaskRowView: View {
 
     @ViewBuilder
     private func inlineThumbnailsStrip(editable: Bool) -> some View {
+        let resolvedPairs: [(name: String, path: String)] = task.attachmentList.compactMap { name in
+            guard let url = store.assetURL(for: name) else { return nil }
+            return (name, url.path)
+        }
+        let allPaths = resolvedPairs.map(\.path)
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
-                ForEach(task.attachmentList, id: \.self) { name in
-                    if let url = store.assetURL(for: name), let img = NSImage(contentsOf: url) {
-                        ZStack(alignment: .topTrailing) {
-                            Image(nsImage: img)
-                                .resizable()
-                                .scaledToFill()
-                                .frame(width: 44, height: 44)
-                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
-                                )
-                                .onTapGesture {
-                                    store.previewImagePath = url.path
-                                }
-
-                            if editable {
-                                Button {
-                                    store.removeAttachment(from: task.id, name: name)
-                                } label: {
-                                    Image(systemName: "xmark.circle.fill")
-                                        .font(.system(size: 12))
-                                        .foregroundStyle(.white, .black.opacity(0.65))
-                                }
-                                .buttonStyle(.plain)
-                                .offset(x: 3, y: -3)
+                ForEach(Array(resolvedPairs.enumerated()), id: \.element.name) { idx, pair in
+                    ZStack(alignment: .topTrailing) {
+                        CachedThumbnailView(path: pair.path, size: 44, cornerRadius: 6)
+                            .onTapGesture {
+                                store.openImagePreview(paths: allPaths, initialIndex: idx)
                             }
+
+                        if editable {
+                            Button {
+                                store.removeAttachment(from: task.id, name: pair.name)
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.white, .black.opacity(0.65))
+                            }
+                            .buttonStyle(.plain)
+                            .offset(x: 3, y: -3)
                         }
-                        .padding(.top, editable ? 3 : 0)
-                        .padding(.trailing, editable ? 3 : 0)
                     }
+                    .padding(.top, editable ? 3 : 0)
+                    .padding(.trailing, editable ? 3 : 0)
                 }
             }
         }

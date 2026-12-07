@@ -1,8 +1,11 @@
 package com.lele.navigator
 
 import android.app.Activity
+import android.content.Intent
 import android.os.Bundle
+import android.util.Patterns
 import android.widget.Toast
+import com.lele.navigator.widget.TodoWidgetProvider
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -41,8 +44,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    private var pendingIntentState = mutableStateOf<Intent?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingIntentState.value = intent
         enableEdgeToEdge()
         setContent {
             val vm: NavigatorViewModel = viewModel()
@@ -63,15 +69,28 @@ class MainActivity : ComponentActivity() {
                 }
             }
             NavigatorTheme(darkTheme = dark) {
-                NavigatorRoot(vm = vm)
+                NavigatorRoot(
+                    vm = vm,
+                    incomingIntent = pendingIntentState.value,
+                    onIntentConsumed = { pendingIntentState.value = null }
+                )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        pendingIntentState.value = intent
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NavigatorRoot(vm: NavigatorViewModel = viewModel()) {
+fun NavigatorRoot(
+    vm: NavigatorViewModel = viewModel(),
+    incomingIntent: Intent? = null,
+    onIntentConsumed: () -> Unit = {}
+) {
     val c = RemindersTheme.colors
     val context = LocalContext.current
     val state by vm.state.collectAsState()
@@ -85,8 +104,43 @@ fun NavigatorRoot(vm: NavigatorViewModel = viewModel()) {
     var showSyncSheet by remember { mutableStateOf(false) }
     var showSettingsScreen by remember { mutableStateOf(false) }
     var showTagSheet by remember { mutableStateOf(false) }
-    var refreshing by remember { mutableStateOf(false) }
     var lastBackPressMs by remember { mutableLongStateOf(0L) }
+
+    // Handle Widget '+' Quick Capture and Android System Share (ACTION_SEND)
+    LaunchedEffect(incomingIntent) {
+        val intent = incomingIntent ?: return@LaunchedEffect
+        when (intent.action) {
+            TodoWidgetProvider.ACTION_QUICK_CAPTURE -> {
+                showCapture = true
+                onIntentConsumed()
+            }
+            Intent.ACTION_SEND -> {
+                if (intent.type == "text/plain") {
+                    val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim().orEmpty()
+                    val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+                    if (sharedText.isNotEmpty() || subject.isNotEmpty()) {
+                        val urlMatcher = Patterns.WEB_URL.matcher(sharedText)
+                        val extractedUrl = if (urlMatcher.find()) urlMatcher.group().orEmpty() else ""
+                        val cleanBody = if (extractedUrl.isNotEmpty()) {
+                            sharedText.replace(extractedUrl, "").trim()
+                        } else sharedText
+                        val title = subject.ifBlank { cleanBody.lineSequence().firstOrNull()?.take(80).orEmpty() }
+                            .ifBlank { extractedUrl.ifBlank { "分享的提醒事项" } }
+                        val notes = if (subject.isNotBlank() && cleanBody.isNotBlank() && cleanBody != title) cleanBody else ""
+                        vm.createInlineTask(
+                            title = title,
+                            notes = notes,
+                            url = extractedUrl,
+                            dueAt = DateUtils.presetDue(0, 18),
+                            focusInline = false
+                        )
+                        vm.showToastMessage("已从系统分享添加到今日待办")
+                    }
+                }
+                onIntentConsumed()
+            }
+        }
+    }
 
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val snackbarHostState = remember { SnackbarHostState() }
@@ -199,15 +253,8 @@ fun NavigatorRoot(vm: NavigatorViewModel = viewModel()) {
                 .background(c.listBackground)
         ) {
             PullToRefreshBox(
-                isRefreshing = refreshing,
-                onRefresh = {
-                    refreshing = true
-                    vm.syncNow()
-                    scope.launch {
-                        delay(600)
-                        refreshing = false
-                    }
-                },
+                isRefreshing = state.isRefreshing,
+                onRefresh = { vm.refreshFromPull() },
                 modifier = Modifier.fillMaxSize()
             ) {
                 TaskListScreen(

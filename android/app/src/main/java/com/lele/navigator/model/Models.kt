@@ -163,6 +163,22 @@ object QuickTitleParser {
         if (h !in 0..23 || m !in 0..59) return null
         return h to m
     }
+
+    fun activeTagQuery(text: String): String? {
+        if (text.isEmpty() || text.endsWith(" ")) return null
+        val hashIdx = text.lastIndexOf('#')
+        if (hashIdx < 0) return null
+        val after = text.substring(hashIdx + 1)
+        if (after.contains(" ")) return null
+        if (hashIdx > 0 && text[hashIdx - 1] != ' ' && text[hashIdx - 1] != '\t') return null
+        return after
+    }
+
+    fun replacingActiveTagQuery(text: String, label: String): String {
+        val hashIdx = text.lastIndexOf('#')
+        if (hashIdx < 0) return text
+        return "${text.substring(0, hashIdx)}#$label "
+    }
 }
 
 @Serializable

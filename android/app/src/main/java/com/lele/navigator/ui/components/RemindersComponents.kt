@@ -17,12 +17,15 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -218,9 +221,27 @@ fun ZoomableImageDialog(
     imagePath: String,
     onDismiss: () -> Unit
 ) {
-    val bmp = remember(imagePath) { BitmapFactory.decodeFile(imagePath) } ?: return
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offset by remember { mutableStateOf(Offset.Zero) }
+    ZoomableImageDialog(
+        imagePaths = listOf(imagePath),
+        initialIndex = 0,
+        onDismiss = onDismiss
+    )
+}
+
+@Composable
+fun ZoomableImageDialog(
+    imagePaths: List<String>,
+    initialIndex: Int = 0,
+    onDismiss: () -> Unit
+) {
+    if (imagePaths.isEmpty()) return
+    var currentIndex by remember(imagePaths, initialIndex) {
+        mutableIntStateOf(initialIndex.coerceIn(0, imagePaths.lastIndex))
+    }
+    val activePath = imagePaths[currentIndex]
+    val bmp = remember(activePath) { BitmapFactory.decodeFile(activePath) } ?: return
+    var scale by remember(activePath) { mutableFloatStateOf(1f) }
+    var offset by remember(activePath) { mutableStateOf(Offset.Zero) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -230,7 +251,7 @@ fun ZoomableImageDialog(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black.copy(alpha = 0.94f))
-                .pointerInput(Unit) {
+                .pointerInput(activePath) {
                     detectTapGestures(
                         onDoubleTap = {
                             if (scale > 1.2f) {
@@ -242,7 +263,7 @@ fun ZoomableImageDialog(
                         }
                     )
                 }
-                .pointerInput(Unit) {
+                .pointerInput(activePath) {
                     detectTransformGestures { _, pan, zoom, _ ->
                         val nextScale = (scale * zoom).coerceIn(1f, 5f)
                         scale = nextScale
@@ -264,6 +285,55 @@ fun ZoomableImageDialog(
                         translationY = offset.y
                     )
             )
+
+            if (imagePaths.size > 1) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .statusBarsPadding()
+                        .padding(16.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color.White.copy(alpha = 0.16f))
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        text = "${currentIndex + 1} / ${imagePaths.size}",
+                        color = Color.White,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 12.dp)
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.18f))
+                        .clickable {
+                            currentIndex = (currentIndex - 1 + imagePaths.size) % imagePaths.size
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.ChevronLeft, contentDescription = "上一张", tint = Color.White)
+                }
+
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 12.dp)
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.18f))
+                        .clickable {
+                            currentIndex = (currentIndex + 1) % imagePaths.size
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.ChevronRight, contentDescription = "下一张", tint = Color.White)
+                }
+            }
 
             Box(
                 modifier = Modifier

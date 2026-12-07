@@ -23,6 +23,7 @@ let package = Package(
                 .linkedFramework("CoreFoundation"),
                 .linkedFramework("Security"),
                 .linkedFramework("UserNotifications"),
+                .linkedFramework("Carbon"),
                 .linkedLibrary("resolv")
             ]
         )
