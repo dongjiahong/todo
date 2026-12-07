@@ -629,7 +629,12 @@ enum DateHelper {
         return completedDayFormatter.string(from: date)
     }
 
+    private static var attributedNotesCache: [String: AttributedString] = [:]
+
     static func attributedNotes(_ text: String) -> AttributedString {
+        if let cached = attributedNotesCache[text] {
+            return cached
+        }
         var attr = AttributedString(text)
         attr.foregroundColor = .secondary
         guard let detector = linkDetector, !text.isEmpty else { return attr }
@@ -642,6 +647,10 @@ enum DateHelper {
             attr[attrRange].foregroundColor = NavTheme.accentBlue
             attr[attrRange].underlineStyle = .single
         }
+        if attributedNotesCache.count > 400 {
+            attributedNotesCache.removeAll(keepingCapacity: true)
+        }
+        attributedNotesCache[text] = attr
         return attr
     }
 

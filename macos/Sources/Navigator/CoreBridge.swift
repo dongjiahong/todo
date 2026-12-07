@@ -18,8 +18,10 @@ private let cSyncCallback: nav_event_cb = { rawPtr in
 final class CoreBridge {
     static let shared = CoreBridge()
 
-    private let decoder = JSONDecoder()
-    private let encoder = JSONEncoder()
+    // Create fresh encoder/decoder per call so concurrent queues (main, coreWriteQueue,
+    // sync callbacks) never race on shared Foundation coder instances.
+    private var decoder: JSONDecoder { JSONDecoder() }
+    private var encoder: JSONEncoder { JSONEncoder() }
 
     private func takeString(_ ptr: UnsafeMutablePointer<CChar>?) -> String {
         guard let ptr else { return "" }

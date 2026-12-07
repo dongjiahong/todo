@@ -193,9 +193,8 @@ private struct MenuBarQuickCaptureView: View {
         let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
         let due = dueToday ? DateHelper.presetDate(daysOffset: 0, hour: 18) : nil
-        let saved = store.createInlineTask(in: selectedListID, title: clean, dueAt: due)
+        let saved = store.createInlineTask(in: selectedListID, title: clean, dueAt: due, focusInline: false)
         store.applyQuickSyntaxIfNeeded(id: saved.id)
-        store.endEditing(keepSelection: false)
         title = ""
     }
 }
@@ -331,20 +330,41 @@ struct ContentView: View {
     private func installKeyMonitor() {
         guard keyMonitor == nil else { return }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            // Only intercept navigation keys when no modal sheet is open and no text field is actively editing.
             guard !store.showSettings,
                   !store.showCommandPalette,
                   !store.showAddListSheet,
                   !store.showTagManager,
                   store.editingList == nil,
-                  store.previewImagePath == nil,
-                  store.editingTaskID == nil else {
+                  store.previewImagePath == nil else {
+                return event
+            }
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+
+            // Handle ⌘] (indent) and ⌘[ (outdent) directly in keyMonitor (<1ms latency,
+            // works both when selected and while inline editing, bypassing AppKit menu revalidation).
+            if flags == .command {
+                let ch = event.charactersIgnoringModifiers
+                if ch == "]" {
+                    if store.canIndentSelectedTask {
+                        store.indentSelectedTask()
+                    }
+                    return nil
+                }
+                if ch == "[" {
+                    if store.canOutdentSelectedTask {
+                        store.outdentSelectedTask()
+                    }
+                    return nil
+                }
+            }
+
+            // Remaining navigation keys only apply when not actively typing in a text field.
+            guard store.editingTaskID == nil else {
                 return event
             }
             if let responder = NSApp.keyWindow?.firstResponder, responder is NSTextView {
                 return event
             }
-            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             if flags == .command && event.charactersIgnoringModifiers?.lowercased() == "z" {
                 if store.canUndo {
                     store.triggerUndo()

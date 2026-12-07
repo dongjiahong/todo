@@ -184,7 +184,7 @@ data class NavigatorUiState(
 
 class NavigatorViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("navigator_prefs", Context.MODE_PRIVATE)
-    private val repo = CoreRepository(app.applicationContext)
+    private val repo = CoreRepository.getInstance(app.applicationContext)
 
     private val _state = MutableStateFlow(
         NavigatorUiState(

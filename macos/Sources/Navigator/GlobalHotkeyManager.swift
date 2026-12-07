@@ -242,6 +242,9 @@ private struct FloatingQuickCaptureView: View {
                 selectedListID = first.id
             }
             focused = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                focused = true
+            }
         }
     }
 

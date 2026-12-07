@@ -44,7 +44,7 @@ class TodoWidgetProvider : AppWidgetProvider() {
             val pendingResult = goAsync()
             CoroutineScope(Dispatchers.IO).launch {
                 try {
-                    val repo = CoreRepository(context.applicationContext)
+                    val repo = CoreRepository.getInstance(context.applicationContext)
                     repo.completeTask(taskId, true)
                     val mgr = AppWidgetManager.getInstance(context)
                     val ids = mgr.getAppWidgetIds(ComponentName(context, TodoWidgetProvider::class.java))
@@ -62,7 +62,7 @@ class TodoWidgetProvider : AppWidgetProvider() {
         appWidgetIds: IntArray
     ) {
         if (appWidgetIds.isEmpty()) return
-        val repo = CoreRepository(context.applicationContext)
+        val repo = CoreRepository.getInstance(context.applicationContext)
         val board = repo.loadBoard()
         val todayTasks = board.tasks
             .filter { !it.deleted && !it.isDone && (DateUtils.isOverdue(it.dueAt) || DateUtils.isDueToday(it.dueAt)) }

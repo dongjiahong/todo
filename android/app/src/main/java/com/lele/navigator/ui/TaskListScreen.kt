@@ -1418,7 +1418,7 @@ private fun InlineThumbnailsRow(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         modifier = Modifier.padding(top = 3.dp, bottom = 2.dp)
     ) {
-        items(attachments.size, key = { attachments[it] }) { idx ->
+        items(attachments.size, key = { idx -> "${idx}_${attachments[idx]}" }) { idx ->
             val name = attachments[idx]
             val path = resolvedPaths[idx]
             val bmp by produceState<android.graphics.Bitmap?>(

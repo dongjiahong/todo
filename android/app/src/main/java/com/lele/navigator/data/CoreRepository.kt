@@ -15,6 +15,7 @@ import mobile.NavigatorMobile
 
 /**
  * Thin Kotlin repository wrapping the Go Core AAR (`mobile.NavigatorMobile`).
+ * Uses a process-wide singleton so ViewModel and Home Screen Widget share a single SQLite/Engine instance.
  */
 class CoreRepository(context: Context) {
     private val json = Json {
@@ -22,7 +23,18 @@ class CoreRepository(context: Context) {
         encodeDefaults = true
     }
 
-    private val engine: NavigatorMobile = Mobile.open(context.filesDir.absolutePath)
+    private val engine: NavigatorMobile = Mobile.open(context.applicationContext.filesDir.absolutePath)
+
+    companion object {
+        @Volatile
+        private var instance: CoreRepository? = null
+
+        fun getInstance(context: Context): CoreRepository {
+            return instance ?: synchronized(this) {
+                instance ?: CoreRepository(context.applicationContext).also { instance = it }
+            }
+        }
+    }
 
     fun start(onEvent: (SyncEvent) -> Unit): SyncStatus {
         engine.setListener(object : EventListener {

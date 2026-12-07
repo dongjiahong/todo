@@ -45,13 +45,6 @@ struct TaskRowView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if isDropTargeted {
-                Rectangle()
-                    .fill(NavTheme.accentBlue)
-                    .frame(height: 2)
-                    .padding(.horizontal, 6)
-            }
-
             HStack(alignment: .top, spacing: 8) {
                 TaskCheckbox(
                     checked: task.isDone || isCompleting,
@@ -148,12 +141,36 @@ struct TaskRowView: View {
             .scaleEffect(isCompleting ? 0.985 : 1.0, anchor: .leading)
             .opacity(isCompleting ? 0.35 : 1.0)
             .animation(.spring(response: 0.24, dampingFraction: 0.82), value: isCompleting)
-            .animation(.easeOut(duration: 0.12), value: hovered)
 
             Divider()
                 .padding(.leading, isSubtask ? 58 : 30)
         }
-        .draggable(task.id)
+        .overlay(alignment: .top) {
+            if isDropTargeted {
+                Rectangle()
+                    .fill(NavTheme.accentBlue)
+                    .frame(height: 2)
+                    .padding(.horizontal, 6)
+                    .allowsHitTesting(false)
+            }
+        }
+        .draggable(task.id) {
+            HStack(spacing: 6) {
+                Circle()
+                    .strokeBorder(accentTint, lineWidth: 1.5)
+                    .frame(width: 11, height: 11)
+                Text(task.title.isEmpty ? "新建提醒事项" : task.title)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(accentTint.opacity(0.4), lineWidth: 1)
+            )
+        }
         .dropDestination(for: String.self) { droppedIDs, _ in
             guard let first = droppedIDs.first, first != task.id else { return false }
             store.reorderTask(draggedID: first, beforeTargetID: task.id)

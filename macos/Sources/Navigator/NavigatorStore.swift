@@ -140,6 +140,11 @@ private struct BoardIndex {
         var activeSubs: [String: [TaskItem]] = [:]
         var progress: [String: (done: Int, total: Int)] = [:]
 
+        // Precompute current local timestamp string once for O(1) ASCII dueAt comparison
+        // instead of invoking DateFormatter + Calendar twice per task.
+        let nowStr = DateHelper.formatDue(Date())
+        let todayPrefix = String(nowStr.prefix(10))
+
         for t in live {
             idx.taskByID[t.id] = t
             if let pid = t.effectiveParentID {
@@ -157,11 +162,11 @@ private struct BoardIndex {
                 if let pid = t.effectiveParentID {
                     activeSubs[pid, default: []].append(t)
                 }
-                if DateHelper.isOverdue(t.dueAt) || DateHelper.isDueToday(t.dueAt) {
-                    today.append(t)
-                }
-                if t.dueAt?.isEmpty == false {
+                if let due = t.dueAt, !due.isEmpty {
                     scheduled.append(t)
+                    if due < nowStr || due.hasPrefix(todayPrefix) {
+                        today.append(t)
+                    }
                 }
                 if t.isFlagged {
                     flagged.append(t)
@@ -191,16 +196,18 @@ private struct BoardIndex {
 @Observable
 @MainActor
 final class NavigatorStore {
-    var tasks: [TaskItem] = []
-    var tags: [TagItem] = []
-    var lists: [TaskListItem] = []
+    // Raw backing arrays are @ObservationIgnored; `index` is the single observed
+    // derived snapshot so every mutation fires exactly one atomic SwiftUI update.
+    @ObservationIgnored var tasks: [TaskItem] = []
+    @ObservationIgnored var tags: [TagItem] = []
+    @ObservationIgnored var lists: [TaskListItem] = []
+    private var index = BoardIndex()
+
     var syncStatus: SyncStatus = SyncStatus()
     var isSyncing: Bool = false
     var dataDirPath: String = ""
     var notificationState: NotificationPermissionState = .unknown
-
-    @ObservationIgnored
-    private var index = BoardIndex()
+    @ObservationIgnored private var lastDockBadge: String? = nil
 
     var leadReminderMinutes: Int = UserDefaults.standard.integer(forKey: "todo.leadReminderMinutes") {
         didSet {
@@ -1707,7 +1714,11 @@ final class NavigatorStore {
 
     private func refreshSystemChrome(rescheduleNotifications: Bool = true) {
         let count = todayCount
-        NSApplication.shared.dockTile.badgeLabel = count == 0 ? nil : (count > 99 ? "99+" : "\(count)")
+        let nextBadge: String? = count == 0 ? nil : (count > 99 ? "99+" : "\(count)")
+        if nextBadge != lastDockBadge {
+            lastDockBadge = nextBadge
+            NSApplication.shared.dockTile.badgeLabel = nextBadge
+        }
         if rescheduleNotifications {
             notificationDebounceTask?.cancel()
             let snapshotTasks = liveTasks
