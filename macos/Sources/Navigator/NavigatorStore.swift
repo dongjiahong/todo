@@ -1035,6 +1035,59 @@ final class NavigatorStore {
         outdentTask(id: id)
     }
 
+    var canCreateSubtaskForActiveTask: Bool {
+        guard let id = activeActionTaskID,
+              let task = editableTask(id: id),
+              !task.isDone else {
+            return false
+        }
+        return true
+    }
+
+    @discardableResult
+    func createSubtask(for taskID: String) -> TaskItem? {
+        if editingTaskID == taskID {
+            flushPendingSave(id: taskID)
+            applyQuickSyntaxIfNeeded(id: taskID)
+        }
+        guard let task = index.taskByID[taskID], !task.isDone else { return nil }
+        let targetParentID = task.effectiveParentID ?? task.id
+        let listID = index.taskByID[targetParentID]?.effectiveListID ?? task.effectiveListID
+        MacHaptics.tap()
+        return createInlineTask(in: listID, parentID: targetParentID)
+    }
+
+    func createSubtaskForActiveTask() {
+        guard let id = activeActionTaskID else { return }
+        _ = createSubtask(for: id)
+    }
+
+    var canDeleteActiveTask: Bool {
+        !selectedTaskIDs.isEmpty || activeActionTaskID != nil
+    }
+
+    func deleteActiveTask() {
+        if selectedTaskIDs.count > 1 {
+            batchDelete()
+            return
+        }
+        guard let id = activeActionTaskID else { return }
+        let ordered = visibleOrderedTaskIDs
+        let childIDs = Set(liveTasks.filter { $0.effectiveParentID == id }.map(\.id))
+        let removed = childIDs.union([id])
+        var nextSelection: String?
+        if let idx = ordered.firstIndex(of: id) {
+            nextSelection = ordered[(idx + 1)...].first { !removed.contains($0) }
+                ?? ordered[..<idx].last { !removed.contains($0) }
+        }
+        let wasEditing = (editingTaskID == id)
+        deleteTask(id: id)
+        if wasEditing {
+            NSApp.keyWindow?.makeFirstResponder(nil)
+        }
+        selectedTaskID = nextSelection
+    }
+
     var visibleOrderedTaskIDs: [String] {
         if isSearching {
             return orderedHierarchy(from: globalSearchResults).map(\.id)

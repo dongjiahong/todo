@@ -28,6 +28,12 @@ struct NavigatorApp: App {
                 }
                 .keyboardShortcut("n", modifiers: .command)
 
+                Button("新建子任务") {
+                    store.createSubtaskForActiveTask()
+                }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
+                .disabled(!store.canCreateSubtaskForActiveTask)
+
                 Button("新建列表…") {
                     store.showAddListSheet = true
                 }
@@ -56,6 +62,12 @@ struct NavigatorApp: App {
                 }
                 .keyboardShortcut("[", modifiers: .command)
                 .disabled(!store.canOutdentSelectedTask)
+
+                Button("删除提醒事项") {
+                    store.deleteActiveTask()
+                }
+                .keyboardShortcut(.delete, modifiers: .command)
+                .disabled(!store.canDeleteActiveTask)
 
                 Divider()
 
@@ -340,8 +352,15 @@ struct ContentView: View {
             }
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
 
-            // Handle ⌘] (indent) and ⌘[ (outdent) directly in keyMonitor (<1ms latency,
-            // works both when selected and while inline editing, bypassing AppKit menu revalidation).
+            // Handle ⌘] (indent), ⌘[ (outdent), ⇧⌘N (new subtask), and ⌘⌫ (delete task) directly
+            // in keyMonitor (<1ms latency, works both when selected and while inline editing).
+            if flags == [.command, .shift] {
+                let ch = event.charactersIgnoringModifiers?.lowercased()
+                if ch == "n" && store.canCreateSubtaskForActiveTask {
+                    store.createSubtaskForActiveTask()
+                    return nil
+                }
+            }
             if flags == .command {
                 let ch = event.charactersIgnoringModifiers
                 if ch == "]" {
@@ -355,6 +374,13 @@ struct ContentView: View {
                         store.outdentSelectedTask()
                     }
                     return nil
+                }
+                if event.keyCode == 51 || event.keyCode == 117 {
+                    let typingInNonTaskField = store.editingTaskID == nil && (NSApp.keyWindow?.firstResponder is NSTextView)
+                    if !typingInNonTaskField && store.canDeleteActiveTask {
+                        store.deleteActiveTask()
+                        return nil
+                    }
                 }
             }
 
@@ -409,13 +435,9 @@ struct ContentView: View {
                     store.selectTask(nil)
                     return nil
                 }
-            case 51: // Delete / Backspace -> delete selected task(s) (with Undo)
-                if store.selectedTaskIDs.count > 1 {
-                    store.batchDelete()
-                    return nil
-                }
-                if let id = store.selectedTaskID {
-                    store.deleteTask(id: id)
+            case 51, 117: // Delete / Backspace / Forward Delete -> delete selected task(s) (with Undo)
+                if store.canDeleteActiveTask {
+                    store.deleteActiveTask()
                     return nil
                 }
             default:
@@ -921,7 +943,7 @@ struct CommandPaletteView: View {
     @Bindable var store: NavigatorStore
     @State private var query: String = ""
     @State private var selectedIndex: Int = 0
-    @State private var hoveredID: String?
+    @State private var keyMonitor: Any?
     @FocusState private var focused: Bool
 
     private var entries: [PaletteEntry] {
@@ -930,7 +952,21 @@ struct CommandPaletteView: View {
             PaletteEntry(id: "cmd_new", title: "新建提醒事项", icon: "plus.circle", shortcut: "⌘N", group: "快捷操作") {
                 store.showCommandPalette = false
                 _ = store.createInlineTask()
-            },
+            }
+        ]
+        if store.canCreateSubtaskForActiveTask {
+            list.append(PaletteEntry(id: "cmd_new_subtask", title: "新建子任务", icon: "arrow.turn.down.right", shortcut: "⇧⌘N", group: "快捷操作") {
+                store.showCommandPalette = false
+                store.createSubtaskForActiveTask()
+            })
+        }
+        if store.canDeleteActiveTask {
+            list.append(PaletteEntry(id: "cmd_delete", title: "删除当前提醒事项", icon: "trash", shortcut: "⌘⌫", group: "快捷操作") {
+                store.showCommandPalette = false
+                store.deleteActiveTask()
+            })
+        }
+        list.append(contentsOf: [
             PaletteEntry(id: "cmd_new_list", title: "添加新列表", icon: "folder.badge.plus", shortcut: "⌘L", group: "快捷操作") {
                 store.showCommandPalette = false
                 store.showAddListSheet = true
@@ -943,7 +979,7 @@ struct CommandPaletteView: View {
                 store.syncNow()
                 store.showCommandPalette = false
             }
-        ]
+        ])
         if !q.isEmpty {
             list = list.filter { $0.title.lowercased().contains(q) }
         }
@@ -990,74 +1026,120 @@ struct CommandPaletteView: View {
 
             Divider()
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 2) {
-                    if items.isEmpty {
-                        Text("没有匹配的命令或提醒事项")
-                            .font(.system(size: 13))
-                            .foregroundStyle(.tertiary)
-                            .frame(maxWidth: .infinity, alignment: .center)
-                            .padding(.top, 40)
-                    } else {
-                        ForEach(Array(items.enumerated()), id: \.element.id) { idx, entry in
-                            if idx == 0 || items[idx - 1].group != entry.group {
-                                Text(entry.group)
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(.secondary)
-                                    .padding(.horizontal, 10)
-                                    .padding(.top, idx == 0 ? 6 : 10)
-                                    .padding(.bottom, 2)
-                            }
-                            let isHighlighted = idx == selectedIndex || hoveredID == entry.id
-                            Button(action: entry.action) {
-                                HStack(spacing: 10) {
-                                    Image(systemName: entry.icon)
-                                        .font(.system(size: 13))
-                                        .foregroundStyle(isHighlighted ? NavTheme.accentBlue : .secondary)
-                                        .frame(width: 18)
-                                    Text(entry.title)
-                                        .font(.system(size: 13))
-                                        .lineLimit(1)
-                                    Spacer()
-                                    if !entry.shortcut.isEmpty {
-                                        Text(entry.shortcut)
-                                            .font(.system(size: 11))
-                                            .foregroundStyle(.tertiary)
-                                    }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 2) {
+                        if items.isEmpty {
+                            Text("没有匹配的命令或提醒事项")
+                                .font(.system(size: 13))
+                                .foregroundStyle(.tertiary)
+                                .frame(maxWidth: .infinity, alignment: .center)
+                                .padding(.top, 40)
+                        } else {
+                            ForEach(Array(items.enumerated()), id: \.element.id) { idx, entry in
+                                if idx == 0 || items[idx - 1].group != entry.group {
+                                    Text(entry.group)
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(.secondary)
+                                        .padding(.horizontal, 10)
+                                        .padding(.top, idx == 0 ? 6 : 10)
+                                        .padding(.bottom, 2)
                                 }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 7)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                        .fill(isHighlighted ? NavTheme.accentBlue.opacity(0.12) : Color.clear)
-                                )
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .onHover { over in
-                                hoveredID = over ? entry.id : nil
-                                if over { selectedIndex = idx }
+                                let isHighlighted = idx == selectedIndex
+                                Button(action: entry.action) {
+                                    HStack(spacing: 10) {
+                                        Image(systemName: entry.icon)
+                                            .font(.system(size: 13))
+                                            .foregroundStyle(isHighlighted ? NavTheme.accentBlue : .secondary)
+                                            .frame(width: 18)
+                                        Text(entry.title)
+                                            .font(.system(size: 13))
+                                            .lineLimit(1)
+                                        Spacer()
+                                        if !entry.shortcut.isEmpty {
+                                            Text(entry.shortcut)
+                                                .font(.system(size: 11))
+                                                .foregroundStyle(.tertiary)
+                                        }
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 7)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                            .fill(isHighlighted ? NavTheme.accentBlue.opacity(0.12) : Color.clear)
+                                    )
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .id(entry.id)
+                                .onHover { over in
+                                    if over { selectedIndex = idx }
+                                }
                             }
                         }
                     }
+                    .padding(8)
                 }
-                .padding(8)
+                .onChange(of: selectedIndex) { _, newIdx in
+                    let currentItems = entries
+                    if currentItems.indices.contains(newIdx) {
+                        proxy.scrollTo(currentItems[newIdx].id, anchor: .center)
+                    }
+                }
             }
         }
         .frame(width: 480, height: 380)
-        .onAppear { focused = true }
+        .onAppear {
+            focused = true
+            installPaletteKeyMonitor()
+        }
+        .onDisappear {
+            removePaletteKeyMonitor()
+        }
         .onChange(of: query) { _, _ in selectedIndex = 0 }
-        .onKeyPress(.downArrow) {
-            if !items.isEmpty { selectedIndex = (selectedIndex + 1) % items.count }
-            return .handled
+    }
+
+    private func installPaletteKeyMonitor() {
+        guard keyMonitor == nil else { return }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            if let tv = NSApp.keyWindow?.firstResponder as? NSTextView, tv.hasMarkedText() {
+                return event
+            }
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            if !flags.intersection([.command, .option, .control]).isEmpty {
+                return event
+            }
+            let currentItems = entries
+            switch event.keyCode {
+            case 125: // Down arrow
+                if !currentItems.isEmpty {
+                    selectedIndex = (selectedIndex + 1) % currentItems.count
+                }
+                return nil
+            case 126: // Up arrow
+                if !currentItems.isEmpty {
+                    selectedIndex = (selectedIndex - 1 + currentItems.count) % currentItems.count
+                }
+                return nil
+            case 53: // Escape
+                store.showCommandPalette = false
+                return nil
+            case 36, 76: // Return / Keypad Enter
+                if currentItems.indices.contains(selectedIndex) {
+                    currentItems[selectedIndex].action()
+                    return nil
+                }
+            default:
+                break
+            }
+            return event
         }
-        .onKeyPress(.upArrow) {
-            if !items.isEmpty { selectedIndex = (selectedIndex - 1 + items.count) % items.count }
-            return .handled
-        }
-        .onKeyPress(.escape) {
-            store.showCommandPalette = false
-            return .handled
+    }
+
+    private func removePaletteKeyMonitor() {
+        if let monitor = keyMonitor {
+            NSEvent.removeMonitor(monitor)
+            keyMonitor = nil
         }
     }
 }

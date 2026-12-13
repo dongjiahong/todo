@@ -71,6 +71,18 @@ struct TaskRowView: View {
                             .foregroundStyle(NavTheme.flaggedOrange)
                     }
 
+                    if !isSubtask && !task.isDone && (isSelected || isEditing || hovered) {
+                        Button {
+                            _ = store.createSubtask(for: task.id)
+                        } label: {
+                            Image(systemName: "plus.circle")
+                                .font(.system(size: 13.5))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .help("添加子任务 (⇧⌘N)")
+                    }
+
                     if isSelected || isEditing || hovered || isInspectorOpen {
                         Button {
                             store.openInspector(id: task.id)
@@ -224,8 +236,8 @@ struct TaskRowView: View {
                 store.toggleFlag(id: task.id)
             }
             if !isSubtask && !task.isDone {
-                Button("添加子任务") {
-                    _ = store.createInlineTask(in: task.effectiveListID, parentID: task.id)
+                Button("添加子任务 (⇧⌘N)") {
+                    _ = store.createSubtask(for: task.id)
                 }
             }
             if store.canIndentTask(id: task.id) {

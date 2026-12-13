@@ -111,9 +111,11 @@ struct SettingsView: View {
 
             Section("快捷键") {
                 shortcutRow("快速新建提醒", keys: "⌘ N")
+                shortcutRow("新建子任务", keys: "⇧ ⌘ N")
                 shortcutRow("新建列表", keys: "⌘ L")
                 shortcutRow("选中项勾选完成", keys: "Space")
                 shortcutRow("编辑标题切到备注", keys: "Tab")
+                shortcutRow("删除提醒事项", keys: "⌘ ⌫ / ⌫")
                 shortcutRow("撤销最近操作", keys: "⌘ Z")
                 shortcutRow("缩进 / 减少缩进子任务", keys: "⌘ ] / ⌘ [")
                 shortcutRow("粘贴图片到当前提醒", keys: "⇧ ⌘ V")
