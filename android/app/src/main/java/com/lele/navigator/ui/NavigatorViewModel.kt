@@ -865,19 +865,85 @@ class NavigatorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Real pull-to-refresh sync bound to actual Go Core peer sync instead of a fixed sleep. */
+    fun loadCloudSyncConfig(onResult: (com.lele.navigator.model.CloudSyncConfig) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val cfg = repo.getCloudSyncConfig()
+            kotlinx.coroutines.withContext(Dispatchers.Main) {
+                onResult(cfg)
+            }
+        }
+    }
+
+    fun saveCloudSyncConfig(
+        config: com.lele.navigator.model.CloudSyncConfig,
+        onResult: (Result<com.lele.navigator.model.CloudSyncConfig>) -> Unit
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = repo.saveCloudSyncConfig(config)
+            val status = repo.syncStatus()
+            _state.update { it.copy(syncStatus = status) }
+            kotlinx.coroutines.withContext(Dispatchers.Main) {
+                onResult(res)
+            }
+        }
+    }
+
+    fun testCloudSync(
+        config: com.lele.navigator.model.CloudSyncConfig,
+        onResult: (String?) -> Unit
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val err = repo.testCloudSync(config)
+            kotlinx.coroutines.withContext(Dispatchers.Main) {
+                onResult(err)
+            }
+        }
+    }
+
+    fun syncCloudNow(onDone: (String?) -> Unit = {}) {
+        _state.update { it.copy(isSyncing = true) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val err = repo.syncCloudNow()
+            reloadInternal()
+            _state.update { it.copy(isSyncing = false) }
+            kotlinx.coroutines.withContext(Dispatchers.Main) {
+                onDone(err)
+            }
+        }
+    }
+
+    fun flushBeforeSleep() {
+        viewModelScope.launch(Dispatchers.IO) {
+            repo.flushBeforeSleep()
+        }
+    }
+
+    fun encodeCloudConfigJSON(config: com.lele.navigator.model.CloudSyncConfig): String =
+        repo.encodeCloudConfigJSON(config)
+
+    fun decodeCloudConfigJSON(raw: String): Result<com.lele.navigator.model.CloudSyncConfig> =
+        repo.decodeCloudConfigJSON(raw)
+
+    /** Real pull-to-refresh sync: tries LAN peers first, falls back to R2 cloud if needed. */
     fun refreshFromPull() {
         if (_state.value.isRefreshing) return
         _state.update { it.copy(isRefreshing = true) }
         viewModelScope.launch(Dispatchers.IO) {
-            val peers = repo.syncStatus().pairedPeers
+            val status = repo.syncStatus()
+            val peers = status.pairedPeers
+            var allLanOk = peers.isNotEmpty()
             if (peers.isEmpty()) {
                 repo.syncNow()
-                delay(280L)
             } else {
                 peers.forEach { p ->
-                    runCatching { repo.syncWithPeer(p.deviceId) }
+                    val err = runCatching { repo.syncWithPeer(p.deviceId) }.getOrElse { it.message }
+                    if (err != null) allLanOk = false
                 }
+            }
+            if (!allLanOk && status.cloud?.enabled == true) {
+                repo.syncCloudNow()
+            } else if (peers.isEmpty()) {
+                delay(280L)
             }
             reloadInternal()
         }

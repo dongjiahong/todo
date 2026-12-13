@@ -2,6 +2,7 @@ package syncer
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -83,27 +84,34 @@ type Syncer struct {
 	peerSecrets map[string]string
 	peerHeard   map[string]int64
 	peerAssets  map[string]map[string]struct{}
-	syncedAt    int64
-	lastError   string
-	listener    func(string)
+	syncedAt       int64
+	lastError      string
+	cloudSyncing   bool
+	cloudSyncedAt  int64
+	cloudLastError string
+	cloudLastMode  string
+	listener       func(string)
 
-	nudgeCh     chan struct{}
-	stopCh      chan struct{}
-	started     atomic.Bool
-	syncInFlight atomic.Bool
+	nudgeCh         chan struct{}
+	cloudFallbackCh chan struct{}
+	stopCh          chan struct{}
+	started         atomic.Bool
+	syncInFlight    atomic.Bool
+	cloudInFlight   atomic.Bool
 }
 
 func New(st *store.Store, deviceID, deviceName string) *Syncer {
 	s := &Syncer{
-		store:       st,
-		deviceID:    deviceID,
-		deviceName:  deviceName,
-		discovered:  make(map[string]model.DiscoveredPeer),
-		peerSecrets: make(map[string]string),
-		peerHeard:   make(map[string]int64),
-		peerAssets:  make(map[string]map[string]struct{}),
-		nudgeCh:     make(chan struct{}, 1),
-		stopCh:      make(chan struct{}),
+		store:           st,
+		deviceID:        deviceID,
+		deviceName:      deviceName,
+		discovered:      make(map[string]model.DiscoveredPeer),
+		peerSecrets:     make(map[string]string),
+		peerHeard:       make(map[string]int64),
+		peerAssets:      make(map[string]map[string]struct{}),
+		nudgeCh:         make(chan struct{}, 1),
+		cloudFallbackCh: make(chan struct{}, 1),
+		stopCh:          make(chan struct{}),
 	}
 	s.reloadPeerSecrets()
 	return s
@@ -163,6 +171,7 @@ func (s *Syncer) Start(port int) (model.SyncStatus, error) {
 	go func() { _ = srv.Serve(ln) }()
 	go s.runUDPDiscovery(bound)
 	go s.eventDrivenLoop()
+	go s.cloudFallbackLoop()
 
 	// Initial startup sync after 1.5s
 	go func() {
@@ -277,7 +286,13 @@ func (s *Syncer) DeletePairedPeer(deviceID string) error {
 	return nil
 }
 
-// Nudge schedules an immediate debounced sync across online paired peers.
+// NotifyLocalWrite marks local state dirty for cloud push and triggers a LAN-first sync.
+func (s *Syncer) NotifyLocalWrite() {
+	_ = s.store.SetMeta(metaCloudLocalDirtyAt, strconv.FormatInt(time.Now().UnixMilli(), 10))
+	s.Nudge()
+}
+
+// Nudge schedules an immediate debounced LAN-first sync (falling back to R2 if needed).
 func (s *Syncer) Nudge() {
 	select {
 	case s.nudgeCh <- struct{}{}:
@@ -285,24 +300,127 @@ func (s *Syncer) Nudge() {
 	}
 }
 
-// SyncAllPaired synchronizes with all reachable paired peers once.
-func (s *Syncer) SyncAllPaired() error {
-	if !s.syncInFlight.CompareAndSwap(false, true) {
+// GetCloudConfig returns the saved Cloudflare R2 / S3 sync configuration.
+func (s *Syncer) GetCloudConfig() model.CloudSyncConfig {
+	return loadCloudConfig(s.store)
+}
+
+// SaveCloudConfig persists R2 / S3 sync settings and triggers an initial sync if enabled.
+func (s *Syncer) SaveCloudConfig(cfg model.CloudSyncConfig) (model.CloudSyncConfig, error) {
+	saved, err := saveCloudConfig(s.store, cfg)
+	if err != nil {
+		return saved, err
+	}
+	s.mu.Lock()
+	s.cloudLastError = ""
+	s.mu.Unlock()
+	s.emitStatus()
+	if saved.Enabled {
+		s.scheduleCloudFallback()
+	}
+	return saved, nil
+}
+
+// TestCloudConfig validates connectivity and read/write permissions against R2 / S3.
+func (s *Syncer) TestCloudConfig(cfg model.CloudSyncConfig) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	return testCloudConnection(ctx, cfg)
+}
+
+// SyncCloudNow runs an immediate R2 / S3 delta push & pull.
+func (s *Syncer) SyncCloudNow() error {
+	return s.syncCloudWithMode(25*time.Second, "cloud")
+}
+
+// FlushBeforeSleep quickly pushes any pending local edits to R2 before system sleep / backgrounding.
+func (s *Syncer) FlushBeforeSleep() error {
+	cfg := loadCloudConfig(s.store)
+	if !cfg.Enabled {
 		return nil
+	}
+	lastPushed := parseInt64Meta(s.store.GetMeta(metaCloudLastPushedAt))
+	localDirty := parseInt64Meta(s.store.GetMeta(metaCloudLocalDirtyAt))
+	if lastPushed > 0 && localDirty <= lastPushed {
+		return nil
+	}
+	return s.syncCloudWithMode(4*time.Second, "cloud")
+}
+
+func (s *Syncer) scheduleCloudFallback() {
+	select {
+	case s.cloudFallbackCh <- struct{}{}:
+	default:
+	}
+}
+
+func (s *Syncer) syncCloudWithMode(timeout time.Duration, mode string) error {
+	cfg := loadCloudConfig(s.store)
+	if !cfg.Enabled {
+		return nil
+	}
+	if !s.cloudInFlight.CompareAndSwap(false, true) {
+		return nil
+	}
+	defer s.cloudInFlight.Store(false)
+
+	s.mu.Lock()
+	s.cloudSyncing = true
+	s.cloudLastError = ""
+	s.mu.Unlock()
+	s.emitStatus()
+
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	res, err := s.runCloudSyncOnce(ctx)
+
+	now := time.Now().UnixMilli()
+	s.mu.Lock()
+	s.cloudSyncing = false
+	if err != nil {
+		s.cloudLastError = err.Error()
+	} else {
+		s.cloudLastError = ""
+		s.cloudSyncedAt = now
+		s.cloudLastMode = mode
+		if now > s.syncedAt {
+			s.syncedAt = now
+		}
+	}
+	s.mu.Unlock()
+
+	if err == nil && (len(res.MergedTasks) > 0 || len(res.MergedTags) > 0 || len(res.MergedLists) > 0) {
+		s.emit(model.SyncEvent{Type: "rows", Tasks: res.MergedTasks, Tags: res.MergedTags, Lists: res.MergedLists, At: res.At})
+	}
+	s.emitStatus()
+	return err
+}
+
+// SyncAllPaired synchronizes with all reachable paired peers once (LAN-first).
+func (s *Syncer) SyncAllPaired() error {
+	_, _, err := s.syncAllPairedWithStats()
+	return err
+}
+
+func (s *Syncer) syncAllPairedWithStats() (attempted int, succeeded int, lastErr error) {
+	if !s.syncInFlight.CompareAndSwap(false, true) {
+		return 0, 0, nil
 	}
 	defer s.syncInFlight.Store(false)
 
 	peers, err := s.store.ListSyncPeers()
 	if err != nil || len(peers) == 0 {
-		return err
+		return 0, 0, err
 	}
-	var lastErr error
+	attempted = len(peers)
 	for _, p := range peers {
 		if err := s.syncSinglePeer(p); err != nil {
 			lastErr = err
+		} else {
+			succeeded++
 		}
 	}
-	return lastErr
+	return attempted, succeeded, lastErr
 }
 
 // SyncPeerByID synchronizes with a specific paired device immediately.
@@ -354,7 +472,13 @@ func (s *Syncer) Status() model.SyncStatus {
 	devName := s.deviceName
 	syncedAt := s.syncedAt
 	lastErr := s.lastError
+	cloudSyncing := s.cloudSyncing
+	cloudSyncedAt := s.cloudSyncedAt
+	cloudLastErr := s.cloudLastError
+	cloudLastMode := s.cloudLastMode
 	s.mu.Unlock()
+
+	cloudCfg := loadCloudConfig(s.store)
 
 	savedPeers, _ := s.store.ListSyncPeers()
 	pairedSet := make(map[string]struct{}, len(savedPeers))
@@ -395,6 +519,13 @@ func (s *Syncer) Status() model.SyncStatus {
 		DiscoveredPeers:   unpairedDisc,
 		SyncedAt:          syncedAt,
 		LastError:         lastErr,
+		Cloud: &model.CloudSyncStatus{
+			Enabled:   cloudCfg.Enabled,
+			Syncing:   cloudSyncing,
+			SyncedAt:  cloudSyncedAt,
+			LastError: cloudLastErr,
+			LastMode:  cloudLastMode,
+		},
 	}
 }
 
@@ -711,7 +842,47 @@ func (s *Syncer) eventDrivenLoop() {
 			case <-s.nudgeCh:
 			default:
 			}
-			_ = s.SyncAllPaired()
+			attempted, succeeded, _ := s.syncAllPairedWithStats()
+			if attempted > 0 && succeeded == attempted {
+				s.mu.Lock()
+				s.cloudLastMode = "lan"
+				s.mu.Unlock()
+				continue
+			}
+			// LAN had no peers or some paired peers were unreachable -> schedule R2 fallback.
+			if loadCloudConfig(s.store).Enabled {
+				s.mu.Lock()
+				if succeeded > 0 {
+					s.cloudLastMode = "hybrid"
+				} else {
+					s.cloudLastMode = "cloud"
+				}
+				s.mu.Unlock()
+				s.scheduleCloudFallback()
+			}
+		case <-s.stopCh:
+			return
+		}
+	}
+}
+
+func (s *Syncer) cloudFallbackLoop() {
+	for {
+		select {
+		case <-s.cloudFallbackCh:
+			// Coalesce burst edits for 2.5s before writing a delta object to R2.
+			time.Sleep(2500 * time.Millisecond)
+			select {
+			case <-s.cloudFallbackCh:
+			default:
+			}
+			s.mu.Lock()
+			mode := s.cloudLastMode
+			s.mu.Unlock()
+			if mode == "" || mode == "lan" {
+				mode = "cloud"
+			}
+			_ = s.syncCloudWithMode(25*time.Second, mode)
 		case <-s.stopCh:
 			return
 		}

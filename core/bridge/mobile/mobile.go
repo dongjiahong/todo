@@ -104,6 +104,26 @@ func (m *NavigatorMobile) SyncStatusJSON() string {
 	return m.engine.SyncStatusJSON()
 }
 
+func (m *NavigatorMobile) GetCloudSyncConfigJSON() string {
+	return m.engine.GetCloudSyncConfigJSON()
+}
+
+func (m *NavigatorMobile) SaveCloudSyncConfigJSON(raw string) (string, error) {
+	return m.engine.SaveCloudSyncConfigJSON(raw)
+}
+
+func (m *NavigatorMobile) TestCloudSyncJSON(raw string) error {
+	return m.engine.TestCloudSyncJSON(raw)
+}
+
+func (m *NavigatorMobile) SyncCloudNow() error {
+	return m.engine.SyncCloudNow()
+}
+
+func (m *NavigatorMobile) FlushBeforeSleep() error {
+	return m.engine.FlushBeforeSleep()
+}
+
 func (m *NavigatorMobile) ExportMarkdown() (string, error) {
 	return m.engine.ExportMarkdown()
 }

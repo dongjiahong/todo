@@ -33,6 +33,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.lele.navigator.data.LocalNetworkPermission
 import com.lele.navigator.model.DateUtils
@@ -102,8 +105,22 @@ fun NavigatorRoot(
     var showAddList by remember { mutableStateOf(false) }
     var editingList by remember { mutableStateOf<TaskListItem?>(null) }
     var showSyncSheet by remember { mutableStateOf(false) }
+    var showCloudSyncSheet by remember { mutableStateOf(false) }
     var showSettingsScreen by remember { mutableStateOf(false) }
     var showTagSheet by remember { mutableStateOf(false) }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {   
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> vm.syncNow()
+                Lifecycle.Event.ON_STOP -> vm.flushBeforeSleep()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     var lastBackPressMs by remember { mutableLongStateOf(0L) }
 
     // Handle Widget '+' Quick Capture and Android System Share (ACTION_SEND)
@@ -276,7 +293,8 @@ fun NavigatorRoot(
                     state = state,
                     vm = vm,
                     onBack = { showSettingsScreen = false },
-                    onOpenSync = { showSyncSheet = true }
+                    onOpenSync = { showSyncSheet = true },
+                    onOpenCloudSync = { showCloudSyncSheet = true }
                 )
             }
 
@@ -398,6 +416,14 @@ fun NavigatorRoot(
             state = state,
             vm = vm,
             onDismiss = { showSyncSheet = false }
+        )
+    }
+
+    if (showCloudSyncSheet) {
+        CloudSyncSheet(
+            state = state,
+            vm = vm,
+            onDismiss = { showCloudSyncSheet = false }
         )
     }
 

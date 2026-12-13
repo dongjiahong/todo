@@ -188,6 +188,58 @@ final class CoreBridge {
         return SyncStatus()
     }
 
+    func getCloudSyncConfig() -> CloudSyncConfig {
+        let raw = takeString(NavGetCloudSyncConfigJSON())
+        if let data = raw.data(using: .utf8),
+           let cfg = try? decoder.decode(CloudSyncConfig.self, from: data) {
+            return cfg
+        }
+        return CloudSyncConfig()
+    }
+
+    func saveCloudSyncConfig(_ config: CloudSyncConfig) -> (config: CloudSyncConfig?, error: String?) {
+        guard let data = try? encoder.encode(config),
+              let json = String(data: data, encoding: .utf8) else {
+            return (nil, "序列化配置失败")
+        }
+        let raw = json.withCString { takeString(NavSaveCloudSyncConfigJSON($0)) }
+        guard let outData = raw.data(using: .utf8) else { return (nil, "保存配置失败") }
+        if let errObj = try? JSONSerialization.jsonObject(with: outData) as? [String: Any],
+           let errMsg = errObj["error"] as? String {
+            return (nil, errMsg)
+        }
+        let saved = try? decoder.decode(CloudSyncConfig.self, from: outData)
+        return (saved, saved == nil ? "解析配置失败" : nil)
+    }
+
+    func testCloudSync(_ config: CloudSyncConfig) -> String? {
+        guard let data = try? encoder.encode(config),
+              let json = String(data: data, encoding: .utf8) else {
+            return "序列化配置失败"
+        }
+        let raw = json.withCString { takeString(NavTestCloudSyncJSON($0)) }
+        if let outData = raw.data(using: .utf8),
+           let errObj = try? JSONSerialization.jsonObject(with: outData) as? [String: Any],
+           let errMsg = errObj["error"] as? String {
+            return errMsg
+        }
+        return nil
+    }
+
+    func syncCloudNow() -> String? {
+        let raw = takeString(NavSyncCloudNow())
+        if let outData = raw.data(using: .utf8),
+           let errObj = try? JSONSerialization.jsonObject(with: outData) as? [String: Any],
+           let errMsg = errObj["error"] as? String {
+            return errMsg
+        }
+        return nil
+    }
+
+    func flushBeforeSleep() {
+        _ = takeString(NavFlushBeforeSleep())
+    }
+
     func exportMarkdown() -> String {
         takeString(NavExportMarkdown())
     }

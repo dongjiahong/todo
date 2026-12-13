@@ -334,6 +334,65 @@ func NavSyncStatusJSON() *C.char {
 	return strOut(eng.SyncStatusJSON())
 }
 
+//export NavGetCloudSyncConfigJSON
+func NavGetCloudSyncConfigJSON() *C.char {
+	engMu.Lock()
+	eng := engine
+	engMu.Unlock()
+	if eng == nil {
+		return strOut(`{"enabled":false,"prefix":"todo","region":"auto"}`)
+	}
+	return strOut(eng.GetCloudSyncConfigJSON())
+}
+
+//export NavSaveCloudSyncConfigJSON
+func NavSaveCloudSyncConfigJSON(raw *C.char) *C.char {
+	engMu.Lock()
+	eng := engine
+	engMu.Unlock()
+	if eng == nil {
+		return strOut(`{"error":"engine not open"}`)
+	}
+	s, err := eng.SaveCloudSyncConfigJSON(C.GoString(raw))
+	if err != nil {
+		return errJSON(err)
+	}
+	return strOut(s)
+}
+
+//export NavTestCloudSyncJSON
+func NavTestCloudSyncJSON(raw *C.char) *C.char {
+	engMu.Lock()
+	eng := engine
+	engMu.Unlock()
+	if eng == nil {
+		return strOut(`{"error":"engine not open"}`)
+	}
+	return errJSON(eng.TestCloudSyncJSON(C.GoString(raw)))
+}
+
+//export NavSyncCloudNow
+func NavSyncCloudNow() *C.char {
+	engMu.Lock()
+	eng := engine
+	engMu.Unlock()
+	if eng == nil {
+		return strOut(`{"error":"engine not open"}`)
+	}
+	return errJSON(eng.SyncCloudNow())
+}
+
+//export NavFlushBeforeSleep
+func NavFlushBeforeSleep() *C.char {
+	engMu.Lock()
+	eng := engine
+	engMu.Unlock()
+	if eng == nil {
+		return strOut(`{"error":"engine not open"}`)
+	}
+	return errJSON(eng.FlushBeforeSleep())
+}
+
 //export NavExportMarkdown
 func NavExportMarkdown() *C.char {
 	engMu.Lock()

@@ -46,6 +46,7 @@ enum AppAppearance: String, CaseIterable, Identifiable {
 enum SettingsTab: Hashable {
     case general
     case sync
+    case cloud
     case data
 }
 
@@ -287,6 +288,7 @@ final class NavigatorStore {
     private var notificationDebounceTask: Task<Void, Never>?
     private var lastForegroundSyncAt: Date = .distantPast
     private var activeObserver: NSObjectProtocol?
+    private var sleepObserver: NSObjectProtocol?
 
     private let bridge = CoreBridge.shared
     private let notifications = NotificationManager.shared
@@ -407,6 +409,15 @@ final class NavigatorStore {
                         self.syncNow()
                     }
                 }
+            }
+        }
+        if sleepObserver == nil {
+            sleepObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.willSleepNotification,
+                object: nil,
+                queue: nil
+            ) { _ in
+                CoreBridge.shared.flushBeforeSleep()
             }
         }
         refreshSystemChrome()
@@ -1623,33 +1634,85 @@ final class NavigatorStore {
         }
     }
 
+    func loadCloudSyncConfig() -> CloudSyncConfig {
+        bridge.getCloudSyncConfig()
+    }
+
+    func saveCloudSyncConfig(_ config: CloudSyncConfig, completion: @escaping (Result<CloudSyncConfig, Error>) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let res = CoreBridge.shared.saveCloudSyncConfig(config)
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.syncStatus = self.bridge.syncStatus()
+                if let saved = res.config {
+                    completion(.success(saved))
+                } else {
+                    completion(.failure(NSError(domain: "CloudSync", code: 1, userInfo: [NSLocalizedDescriptionKey: res.error ?? "保存配置失败"])))
+                }
+            }
+        }
+    }
+
+    func testCloudSync(_ config: CloudSyncConfig, completion: @escaping (String?) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let err = CoreBridge.shared.testCloudSync(config)
+            Task { @MainActor in
+                completion(err)
+            }
+        }
+    }
+
+    func syncCloudNow(completion: ((String?) -> Void)? = nil) {
+        isSyncing = true
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let err = CoreBridge.shared.syncCloudNow()
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.isSyncing = false
+                self.reload()
+                self.syncStatus = self.bridge.syncStatus()
+                completion?(err)
+            }
+        }
+    }
+
     var syncBadgeInfo: (color: Color, label: String, detail: String) {
-        if isSyncing {
-            return (NavTheme.accentBlue, "同步中…", "正在与局域网设备同步")
+        if isSyncing || (syncStatus.cloud?.syncing == true) {
+            return (NavTheme.accentBlue, "同步中…", syncStatus.cloud?.syncing == true ? "正在通过 Cloudflare R2 同步" : "正在与局域网设备同步")
         }
         if let err = syncStatus.lastError, !err.isEmpty {
             return (NavTheme.danger, "同步异常", err)
         }
+        if let cerr = syncStatus.cloud?.lastError, !cerr.isEmpty, syncStatus.cloud?.enabled == true {
+            return (NavTheme.danger, "云同步异常", cerr)
+        }
         let onlinePaired = syncStatus.pairedPeers.filter(\.online).count
-        if !syncStatus.pairedPeers.isEmpty {
+        let cloudEnabled = syncStatus.cloud?.enabled == true
+        if !syncStatus.pairedPeers.isEmpty || cloudEnabled {
             if syncStatus.syncedAt > 0 {
                 let f = DateFormatter()
                 f.dateFormat = "HH:mm"
                 let t = f.string(from: Date(timeIntervalSince1970: Double(syncStatus.syncedAt) / 1000.0))
                 if onlinePaired > 0 {
-                    return (NavTheme.successGreen, "已同步 · \(t)", "\(onlinePaired) 台设备在线")
+                    return (NavTheme.successGreen, "已同步 · \(t)", "\(onlinePaired) 台局域网设备在线")
+                }
+                if cloudEnabled {
+                    return (NavTheme.successGreen, "云端已同步 · \(t)", "局域网离线时自动走 R2 兜底")
                 }
                 return (NavTheme.successGreen.opacity(0.75), "已同步 · \(t)", "已配对设备当前离线")
             }
             if onlinePaired > 0 {
                 return (NavTheme.successGreen, "\(onlinePaired) 台在线", "点击立即同步")
             }
+            if cloudEnabled {
+                return (NavTheme.accentBlue, "云同步已就绪", "局域网优先 · 离线走 R2")
+            }
             return (.gray, "已配对 · 离线", "等待设备加入同一 Wi-Fi")
         }
         if !syncStatus.discoveredPeers.isEmpty {
             return (NavTheme.flaggedOrange, "发现 \(syncStatus.discoveredPeers.count) 台设备", "点击前往配对")
         }
-        return (syncStatus.running ? NavTheme.accentBlue : .gray, "未配对", "点击配置局域网同步")
+        return (syncStatus.running ? NavTheme.accentBlue : .gray, "未配对", "点击配置局域网或 R2 云同步")
     }
 
     func importJSON(_ raw: String) {

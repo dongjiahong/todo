@@ -219,6 +219,27 @@ data class PairedPeer(
 )
 
 @Serializable
+data class CloudSyncConfig(
+    val enabled: Boolean = false,
+    val endpoint: String = "",
+    val bucket: String = "",
+    val prefix: String = "todo/",
+    val region: String = "auto",
+    val accessKeyId: String = "",
+    val secretAccessKey: String = "",
+    val passphrase: String = ""
+)
+
+@Serializable
+data class CloudSyncStatus(
+    val enabled: Boolean = false,
+    val syncing: Boolean = false,
+    val syncedAt: Long = 0L,
+    val lastError: String? = null,
+    val lastMode: String? = null
+)
+
+@Serializable
 data class SyncStatus(
     val running: Boolean = false,
     val deviceId: String = "",
@@ -230,7 +251,8 @@ data class SyncStatus(
     val pairedPeers: List<PairedPeer> = emptyList(),
     val discoveredPeers: List<DiscoveredPeer> = emptyList(),
     val syncedAt: Long = 0L,
-    val lastError: String? = null
+    val lastError: String? = null,
+    val cloud: CloudSyncStatus? = null
 )
 
 @Serializable

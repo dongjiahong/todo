@@ -123,6 +123,49 @@ class CoreRepository(context: Context) {
         return runCatching { json.decodeFromString<SyncStatus>(raw) }.getOrDefault(SyncStatus())
     }
 
+    fun getCloudSyncConfig(): com.lele.navigator.model.CloudSyncConfig {
+        val raw = runCatching { engine.getCloudSyncConfigJSON() }.getOrDefault("{}")
+        return runCatching { json.decodeFromString<com.lele.navigator.model.CloudSyncConfig>(raw) }
+            .getOrDefault(com.lele.navigator.model.CloudSyncConfig())
+    }
+
+    fun saveCloudSyncConfig(config: com.lele.navigator.model.CloudSyncConfig): Result<com.lele.navigator.model.CloudSyncConfig> {
+        return runCatching {
+            val raw = json.encodeToString(config)
+            val saved = engine.saveCloudSyncConfigJSON(raw)
+            json.decodeFromString<com.lele.navigator.model.CloudSyncConfig>(saved)
+        }
+    }
+
+    fun testCloudSync(config: com.lele.navigator.model.CloudSyncConfig): String? {
+        return try {
+            val raw = json.encodeToString(config)
+            engine.testCloudSyncJSON(raw)
+            null
+        } catch (e: Exception) {
+            e.message ?: "连接失败"
+        }
+    }
+
+    fun syncCloudNow(): String? {
+        return try {
+            engine.syncCloudNow()
+            null
+        } catch (e: Exception) {
+            e.message ?: "云端同步失败"
+        }
+    }
+
+    fun flushBeforeSleep() {
+        runCatching { engine.flushBeforeSleep() }
+    }
+
+    fun encodeCloudConfigJSON(config: com.lele.navigator.model.CloudSyncConfig): String =
+        json.encodeToString(config)
+
+    fun decodeCloudConfigJSON(raw: String): Result<com.lele.navigator.model.CloudSyncConfig> =
+        runCatching { json.decodeFromString<com.lele.navigator.model.CloudSyncConfig>(raw) }
+
     fun saveAsset(bytes: ByteArray, ext: String = "jpg"): String {
         return runCatching { engine.saveAsset(bytes, ext) }.getOrDefault("")
     }

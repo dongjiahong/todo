@@ -26,6 +26,11 @@ char *NavDeletePairedPeer(const char *deviceID);
 char *NavSyncWithPeer(const char *deviceID);
 void NavSyncNow(void);
 char *NavSyncStatusJSON(void);
+char *NavGetCloudSyncConfigJSON(void);
+char *NavSaveCloudSyncConfigJSON(const char *raw);
+char *NavTestCloudSyncJSON(const char *raw);
+char *NavSyncCloudNow(void);
+char *NavFlushBeforeSleep(void);
 char *NavExportMarkdown(void);
 char *NavImportJSON(const char *raw);
 

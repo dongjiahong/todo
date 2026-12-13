@@ -11,6 +11,13 @@ struct SettingsView: View {
     @State private var resultMsg: String?
     @State private var errorMsg: String?
 
+    // Cloudflare R2 / S3 Cloud Sync form state
+    @State private var cloudConfig = CloudSyncConfig()
+    @State private var cloudBusyMsg: String?
+    @State private var cloudResultMsg: String?
+    @State private var cloudErrorMsg: String?
+    @State private var cloudLoaded = false
+
     var body: some View {
         VStack(spacing: 0) {
             HStack {
@@ -39,6 +46,10 @@ struct SettingsView: View {
                     .tabItem { Label("局域网同步", systemImage: "wifi") }
                     .tag(SettingsTab.sync)
 
+                cloudTab
+                    .tabItem { Label("云同步", systemImage: "icloud") }
+                    .tag(SettingsTab.cloud)
+
                 dataTab
                     .tabItem { Label("数据与备份", systemImage: "externaldrive") }
                     .tag(SettingsTab.data)
@@ -46,10 +57,14 @@ struct SettingsView: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 16)
         }
-        .frame(width: 540, height: 520)
+        .frame(width: 560, height: 560)
         .onAppear {
             store.refreshNotificationStatus()
             store.refreshSyncStatus()
+            if !cloudLoaded {
+                cloudConfig = store.loadCloudSyncConfig()
+                cloudLoaded = true
+            }
         }
     }
 
@@ -429,6 +444,229 @@ struct SettingsView: View {
             return "\(addr) · 上次 \(t)"
         }
         return addr
+    }
+
+    // MARK: - Cloudflare R2 / S3 Cloud Sync Tab (LAN-first fallback)
+
+    private var cloudTab: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                // Header & Enable Switch
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        HStack(spacing: 7) {
+                            Image(systemName: "icloud.and.arrow.up")
+                                .foregroundStyle(cloudConfig.enabled ? NavTheme.accentBlue : .secondary)
+                            Text("Cloudflare R2 / S3 增量云同步")
+                                .font(.system(size: 13.5, weight: .semibold))
+                        }
+                        Spacer()
+                        Toggle("", isOn: $cloudConfig.enabled)
+                            .toggleStyle(.switch)
+                            .labelsHidden()
+                    }
+                    Text("采用局域网优先策略：同 Wi-Fi 下毫秒级直连；当设备离线、切换外网或合盖休眠前，自动通过 R2 增量同步，不覆盖整库。")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    if let cs = store.syncStatus.cloud, cs.enabled {
+                        HStack(spacing: 8) {
+                            Circle()
+                                .fill(cs.syncing ? NavTheme.accentBlue : (cs.lastError?.isEmpty == false ? NavTheme.danger : NavTheme.successGreen))
+                                .frame(width: 7, height: 7)
+                            Text(cloudStatusSummary(cs))
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                        }
+                        .padding(.top, 2)
+                    }
+                }
+                .padding(12)
+                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+
+                // Status Banners
+                if let busy = cloudBusyMsg {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text(busy).font(.system(size: 12))
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+                }
+                if let ok = cloudResultMsg {
+                    HStack(spacing: 7) {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(NavTheme.successGreen)
+                        Text(ok).font(.system(size: 12)).foregroundStyle(NavTheme.successGreen)
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(NavTheme.successGreen.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+                }
+                if let err = cloudErrorMsg {
+                    HStack(spacing: 7) {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(NavTheme.danger)
+                        Text(err).font(.system(size: 12)).foregroundStyle(NavTheme.danger)
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(NavTheme.danger.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+                }
+
+                // R2 Credentials Form
+                VStack(alignment: .leading, spacing: 10) {
+                    cloudFieldRow("Endpoint") {
+                        TextField("https://<account_id>.r2.cloudflarestorage.com", text: $cloudConfig.endpoint)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12, design: .monospaced))
+                    }
+                    HStack(spacing: 10) {
+                        cloudFieldRow("Bucket") {
+                            TextField("例如 my-sync-bucket", text: $cloudConfig.bucket)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 12, design: .monospaced))
+                        }
+                        cloudFieldRow("路径前缀") {
+                            TextField("todo", text: $cloudConfig.prefix)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 12, design: .monospaced))
+                        }
+                        .frame(width: 140)
+                    }
+                    cloudFieldRow("Access Key ID") {
+                        TextField("R2 API Token Access Key ID", text: $cloudConfig.accessKeyId)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12, design: .monospaced))
+                    }
+                    cloudFieldRow("Secret Access Key") {
+                        SecureField("R2 API Token Secret Access Key", text: $cloudConfig.secretAccessKey)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12, design: .monospaced))
+                    }
+                    cloudFieldRow("端到端加密口令（选填，留空则不加密）") {
+                        SecureField("所有设备需填写相同口令，上传前本地 AES-256-GCM 加密", text: $cloudConfig.passphrase)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12))
+                    }
+                }
+                .padding(12)
+                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+
+                // Actions Bar
+                HStack(spacing: 8) {
+                    Button("测试连接") {
+                        cloudBusyMsg = "正在校验 R2 读写权限…"
+                        cloudResultMsg = nil
+                        cloudErrorMsg = nil
+                        store.testCloudSync(cloudConfig) { err in
+                            cloudBusyMsg = nil
+                            if let err {
+                                cloudErrorMsg = err
+                            } else {
+                                cloudResultMsg = "连接成功，Bucket 读写权限正常"
+                            }
+                        }
+                    }
+                    .controlSize(.small)
+                    .disabled(cloudBusyMsg != nil)
+
+                    Button("立即云同步") {
+                        cloudBusyMsg = "正在与 R2 增量同步…"
+                        cloudResultMsg = nil
+                        cloudErrorMsg = nil
+                        store.saveCloudSyncConfig(cloudConfig) { res in
+                            switch res {
+                            case .success(let saved):
+                                cloudConfig = saved
+                                store.syncCloudNow { err in
+                                    cloudBusyMsg = nil
+                                    if let err {
+                                        cloudErrorMsg = err
+                                    } else {
+                                        cloudResultMsg = "已完成云端增量同步"
+                                    }
+                                }
+                            case .failure(let err):
+                                cloudBusyMsg = nil
+                                cloudErrorMsg = err.localizedDescription
+                            }
+                        }
+                    }
+                    .controlSize(.small)
+                    .disabled(cloudBusyMsg != nil || !cloudConfig.enabled)
+
+                    Spacer()
+
+                    Button("复制配置") {
+                        if let data = try? JSONEncoder().encode(cloudConfig),
+                           let str = String(data: data, encoding: .utf8) {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(str, forType: .string)
+                            cloudErrorMsg = nil
+                            cloudResultMsg = "已复制 R2 配置 JSON，可直接粘贴到手机端"
+                        }
+                    }
+                    .controlSize(.small)
+
+                    Button("粘贴配置") {
+                        if let raw = NSPasteboard.general.string(forType: .string),
+                           let data = raw.data(using: .utf8),
+                           let parsed = try? JSONDecoder().decode(CloudSyncConfig.self, from: data) {
+                            cloudConfig = parsed
+                            cloudErrorMsg = nil
+                            cloudResultMsg = "已从剪贴板导入配置，请点击保存生效"
+                        } else {
+                            cloudResultMsg = nil
+                            cloudErrorMsg = "剪贴板中没有有效的 R2 配置 JSON"
+                        }
+                    }
+                    .controlSize(.small)
+
+                    Button("保存配置") {
+                        cloudBusyMsg = "正在保存配置…"
+                        cloudResultMsg = nil
+                        cloudErrorMsg = nil
+                        store.saveCloudSyncConfig(cloudConfig) { res in
+                            cloudBusyMsg = nil
+                            switch res {
+                            case .success(let saved):
+                                cloudConfig = saved
+                                cloudResultMsg = saved.enabled ? "配置已保存，已开启局域网优先 + R2 兜底同步" : "配置已保存（云同步当前已关闭）"
+                            case .failure(let err):
+                                cloudErrorMsg = err.localizedDescription
+                            }
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(cloudBusyMsg != nil)
+                }
+            }
+            .padding(12)
+        }
+    }
+
+    private func cloudFieldRow<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(.secondary)
+            content()
+        }
+    }
+
+    private func cloudStatusSummary(_ cs: CloudSyncStatus) -> String {
+        if cs.syncing { return "正在云端增量同步…" }
+        if let err = cs.lastError, !err.isEmpty { return "上次失败：\(err)" }
+        if cs.syncedAt > 0 {
+            let f = DateFormatter()
+            f.dateFormat = "HH:mm:ss"
+            let t = f.string(from: Date(timeIntervalSince1970: Double(cs.syncedAt) / 1000.0))
+            return "上次云端同步 \(t)"
+        }
+        return "已启用，等待离线或合盖时自动兜底同步"
     }
 
     private var dataTab: some View {

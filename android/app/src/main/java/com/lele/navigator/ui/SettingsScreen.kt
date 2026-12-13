@@ -18,6 +18,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.*
@@ -41,7 +42,8 @@ fun SettingsScreen(
     state: NavigatorUiState,
     vm: NavigatorViewModel,
     onBack: () -> Unit,
-    onOpenSync: () -> Unit
+    onOpenSync: () -> Unit,
+    onOpenCloudSync: () -> Unit
 ) {
     val c = RemindersTheme.colors
     val context = LocalContext.current
@@ -267,6 +269,41 @@ fun SettingsScreen(
                         if (state.syncStatus.syncedAt > 0) "已连接 Mac 并保持同步" else "输入 Mac 6 位配对码即可同步",
                         fontSize = 12.5.sp,
                         color = c.inkSecondary
+                    )
+                }
+                Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = c.inkTertiary)
+            }
+
+            // 云端同步 (Cloudflare R2)
+            val cloudStatus = state.syncStatus.cloud
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(c.cardSurface)
+                    .clickable(onClick = onOpenCloudSync)
+                    .padding(14.dp)
+            ) {
+                Icon(
+                    Icons.Rounded.CloudQueue,
+                    contentDescription = null,
+                    tint = if (cloudStatus?.enabled == true) c.accentBlue else c.inkSecondary,
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("云端同步 (R2)", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = c.inkPrimary)
+                    Text(
+                        when {
+                            cloudStatus?.enabled != true -> "未配置 · 局域网不可用时自动走 R2 增量同步"
+                            !cloudStatus.lastError.isNullOrBlank() -> "同步异常 · 点击检查配置"
+                            cloudStatus.syncing -> "正在同步至 R2…"
+                            cloudStatus.syncedAt > 0 -> "已开启 · 局域网优先，离线自动云端兜底"
+                            else -> "已开启 · 等待首次同步"
+                        },
+                        fontSize = 12.5.sp,
+                        color = if (!cloudStatus?.lastError.isNullOrBlank()) c.danger else c.inkSecondary
                     )
                 }
                 Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = c.inkTertiary)

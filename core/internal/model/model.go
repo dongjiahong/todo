@@ -133,7 +133,28 @@ type PairedPeer struct {
 	Online        bool   `json:"online"`
 }
 
-// SyncStatus summarizes overall LAN sync state (TradeFlow-style symmetric P2P).
+// CloudSyncConfig stores user-configured Cloudflare R2 / S3-compatible object storage credentials.
+type CloudSyncConfig struct {
+	Enabled         bool   `json:"enabled"`
+	Endpoint        string `json:"endpoint"`
+	Bucket          string `json:"bucket"`
+	Prefix          string `json:"prefix"`
+	Region          string `json:"region,omitempty"`
+	AccessKeyID     string `json:"accessKeyId"`
+	SecretAccessKey string `json:"secretAccessKey"`
+	Passphrase      string `json:"passphrase,omitempty"`
+}
+
+// CloudSyncStatus summarizes Cloudflare R2 / S3 fallback sync state.
+type CloudSyncStatus struct {
+	Enabled   bool   `json:"enabled"`
+	Syncing   bool   `json:"syncing"`
+	SyncedAt  int64  `json:"syncedAt"`
+	LastError string `json:"lastError,omitempty"`
+	LastMode  string `json:"lastMode,omitempty"` // "lan" | "cloud" | "hybrid"
+}
+
+// SyncStatus summarizes overall LAN + optional Cloud (R2) sync state.
 type SyncStatus struct {
 	Running           bool             `json:"running"`
 	DeviceID          string           `json:"deviceId"`
@@ -146,6 +167,7 @@ type SyncStatus struct {
 	DiscoveredPeers   []DiscoveredPeer `json:"discoveredPeers"`
 	SyncedAt          int64            `json:"syncedAt"`
 	LastError         string           `json:"lastError,omitempty"`
+	Cloud             *CloudSyncStatus `json:"cloud,omitempty"`
 }
 
 // SyncEvent is pushed to native UI listeners via callback.

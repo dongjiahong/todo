@@ -88,7 +88,7 @@ func (e *Engine) SaveTaskJSON(taskJSON string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	e.syncer.Nudge()
+	e.syncer.NotifyLocalWrite()
 	if len(merged) == 0 {
 		return taskJSON, nil
 	}
@@ -180,7 +180,7 @@ func (e *Engine) CompleteTask(taskID string, done bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	e.syncer.Nudge()
+	e.syncer.NotifyLocalWrite()
 	raw, err := json.Marshal(saved)
 	return string(raw), err
 }
@@ -199,7 +199,7 @@ func (e *Engine) DeleteTask(taskID string, deleted bool) error {
 	t.Stamps["deleted"] = now
 	_, _, _, err = e.store.Upsert([]model.Task{t}, nil, nil)
 	if err == nil {
-		e.syncer.Nudge()
+		e.syncer.NotifyLocalWrite()
 	}
 	return err
 }
@@ -234,7 +234,7 @@ func (e *Engine) ClearCompleted(listID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	e.syncer.Nudge()
+	e.syncer.NotifyLocalWrite()
 	raw, err := json.Marshal(saved)
 	return string(raw), err
 }
@@ -253,7 +253,7 @@ func (e *Engine) SaveListJSON(listJSON string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	e.syncer.Nudge()
+	e.syncer.NotifyLocalWrite()
 	if len(saved) == 0 {
 		return listJSON, nil
 	}
@@ -290,7 +290,7 @@ func (e *Engine) DeleteList(listID string) error {
 	}
 	_, _, _, err = e.store.Upsert(updatedTasks, nil, updatedLists)
 	if err == nil {
-		e.syncer.Nudge()
+		e.syncer.NotifyLocalWrite()
 	}
 	return err
 }
@@ -311,7 +311,7 @@ func (e *Engine) SaveTagJSON(tagJSON string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	e.syncer.Nudge()
+	e.syncer.NotifyLocalWrite()
 	if len(saved) == 0 {
 		return tagJSON, nil
 	}
@@ -411,6 +411,40 @@ func (e *Engine) SyncNow() {
 func (e *Engine) SyncStatusJSON() string {
 	raw, _ := json.Marshal(e.syncer.Status())
 	return string(raw)
+}
+
+func (e *Engine) GetCloudSyncConfigJSON() string {
+	raw, _ := json.Marshal(e.syncer.GetCloudConfig())
+	return string(raw)
+}
+
+func (e *Engine) SaveCloudSyncConfigJSON(raw string) (string, error) {
+	var cfg model.CloudSyncConfig
+	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+		return "", err
+	}
+	saved, err := e.syncer.SaveCloudConfig(cfg)
+	if err != nil {
+		return "", err
+	}
+	out, err := json.Marshal(saved)
+	return string(out), err
+}
+
+func (e *Engine) TestCloudSyncJSON(raw string) error {
+	var cfg model.CloudSyncConfig
+	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+		return err
+	}
+	return e.syncer.TestCloudConfig(cfg)
+}
+
+func (e *Engine) SyncCloudNow() error {
+	return e.syncer.SyncCloudNow()
+}
+
+func (e *Engine) FlushBeforeSleep() error {
+	return e.syncer.FlushBeforeSleep()
 }
 
 func (e *Engine) ExportMarkdown() (string, error) {
@@ -527,7 +561,7 @@ func (e *Engine) ImportJSON(raw string) error {
 	}
 	_, _, _, err := e.store.Upsert(state.Tasks, state.Tags, state.Lists)
 	if err == nil {
-		e.syncer.Nudge()
+		e.syncer.NotifyLocalWrite()
 	}
 	return err
 }

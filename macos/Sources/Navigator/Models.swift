@@ -477,6 +477,80 @@ struct PairedPeer: Codable, Identifiable, Equatable {
     var id: String { deviceId }
 }
 
+struct CloudSyncConfig: Codable, Equatable {
+    var enabled: Bool = false
+    var endpoint: String = ""
+    var bucket: String = ""
+    var prefix: String = "todo"
+    var region: String = "auto"
+    var accessKeyId: String = ""
+    var secretAccessKey: String = ""
+    var passphrase: String = ""
+
+    init(
+        enabled: Bool = false,
+        endpoint: String = "",
+        bucket: String = "",
+        prefix: String = "todo",
+        region: String = "auto",
+        accessKeyId: String = "",
+        secretAccessKey: String = "",
+        passphrase: String = ""
+    ) {
+        self.enabled = enabled
+        self.endpoint = endpoint
+        self.bucket = bucket
+        self.prefix = prefix
+        self.region = region
+        self.accessKeyId = accessKeyId
+        self.secretAccessKey = secretAccessKey
+        self.passphrase = passphrase
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        endpoint = try c.decodeIfPresent(String.self, forKey: .endpoint) ?? ""
+        bucket = try c.decodeIfPresent(String.self, forKey: .bucket) ?? ""
+        prefix = try c.decodeIfPresent(String.self, forKey: .prefix) ?? "todo"
+        region = try c.decodeIfPresent(String.self, forKey: .region) ?? "auto"
+        accessKeyId = try c.decodeIfPresent(String.self, forKey: .accessKeyId) ?? ""
+        secretAccessKey = try c.decodeIfPresent(String.self, forKey: .secretAccessKey) ?? ""
+        passphrase = try c.decodeIfPresent(String.self, forKey: .passphrase) ?? ""
+    }
+}
+
+struct CloudSyncStatus: Codable, Equatable {
+    var enabled: Bool = false
+    var syncing: Bool = false
+    var syncedAt: Int64 = 0
+    var lastError: String?
+    var lastMode: String?
+
+    init(
+        enabled: Bool = false,
+        syncing: Bool = false,
+        syncedAt: Int64 = 0,
+        lastError: String? = nil,
+        lastMode: String? = nil
+    ) {
+        self.enabled = enabled
+        self.syncing = syncing
+        self.syncedAt = syncedAt
+        self.lastError = lastError
+        self.lastMode = lastMode
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        syncing = try c.decodeIfPresent(Bool.self, forKey: .syncing) ?? false
+        syncedAt = try c.decodeIfPresent(Int64.self, forKey: .syncedAt) ?? 0
+        lastError = try c.decodeIfPresent(String.self, forKey: .lastError)
+        lastMode = try c.decodeIfPresent(String.self, forKey: .lastMode)
+    }
+}
+
 struct SyncStatus: Codable, Equatable {
     var running: Bool = false
     var deviceId: String = ""
@@ -489,6 +563,7 @@ struct SyncStatus: Codable, Equatable {
     var discoveredPeers: [DiscoveredPeer] = []
     var syncedAt: Int64 = 0
     var lastError: String?
+    var cloud: CloudSyncStatus?
 }
 
 struct SyncEvent: Codable {
