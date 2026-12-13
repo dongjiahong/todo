@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help version core core-macos core-android macos-bin macos macos-app run-macos \
+.PHONY: help version core core-macos core-android macos-bin macos macos-app run-macos install-mac \
         android android-debug android-release install-android release clean
 
 GO ?= /usr/local/go/bin/go
@@ -67,8 +67,15 @@ macos-app: macos ## 打包 macOS build/TODO.app（含 AppIcon.icns 与 ad-hoc �
 	codesign --force --deep --sign - build/$(APP_NAME).app
 	@echo "Built build/$(APP_NAME).app"
 
-run-macos: macos-app ## 编译并启动 macOS Navigator.app
+run-macos: macos-app ## 编译并启动 macOS TODO.app
 	open build/$(APP_NAME).app
+
+install-mac: macos-app ## 编译并安装 TODO.app 到 /Applications 并启动
+	-pkill -x "$(APP_NAME)" 2>/dev/null || true
+	rm -rf "/Applications/$(APP_NAME).app"
+	cp -R "build/$(APP_NAME).app" "/Applications/$(APP_NAME).app"
+	@echo "Installed /Applications/$(APP_NAME).app"
+	open "/Applications/$(APP_NAME).app"
 
 android-debug: core-android ## 编译 Android Debug APK（可直接 adb 安装调试）
 	cd android && $(GRADLE) assembleDebug -PappVersionName=$(VERSION) -PappVersionCode=$(BUILD_NUM)
