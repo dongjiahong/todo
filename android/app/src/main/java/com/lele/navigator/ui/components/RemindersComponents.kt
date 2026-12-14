@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -45,12 +46,17 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.lele.navigator.model.SyncStatus
 import com.lele.navigator.ui.theme.RemindersTheme
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * Apple Reminders circular checkbox (empty ring when unchecked, inner filled dot + colored ring when checked).
@@ -198,6 +204,85 @@ fun ReminderPill(
 /**
  * Hairline inset divider matching Apple Reminders rhythm.
  */
+/**
+ * Compact live sync status pill shared between the main task list bar and the navigation drawer.
+ * Reflects both LAN peer sync and Cloudflare R2 cloud sync states.
+ */
+@Composable
+fun SyncStatusPill(
+    syncStatus: SyncStatus,
+    isSyncing: Boolean,
+    containerColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val c = RemindersTheme.colors
+    val activeSyncing = isSyncing || (syncStatus.cloud?.syncing == true)
+    val onlinePaired = syncStatus.pairedPeers.count { it.online }
+    val cloudEnabled = syncStatus.cloud?.enabled == true
+    val latestSyncedAt = maxOf(syncStatus.syncedAt, syncStatus.cloud?.syncedAt ?: 0L)
+
+    val (dotColor, syncText) = when {
+        activeSyncing -> c.accentBlue to "同步中…"
+        !syncStatus.lastError.isNullOrBlank() -> c.danger to "同步异常"
+        cloudEnabled && !syncStatus.cloud?.lastError.isNullOrBlank() -> c.danger to "云同步异常"
+        syncStatus.pairedPeers.isNotEmpty() || cloudEnabled -> {
+            if (latestSyncedAt > 0L) {
+                val timeStr = remember(latestSyncedAt) {
+                    SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(latestSyncedAt))
+                }
+                when {
+                    onlinePaired > 0 -> c.successGreen to "已同步 · $timeStr"
+                    cloudEnabled -> c.successGreen to "云端已同步 · $timeStr"
+                    else -> c.successGreen.copy(alpha = 0.72f) to "已同步 · $timeStr"
+                }
+            } else if (onlinePaired > 0) {
+                c.successGreen to "$onlinePaired 台在线"
+            } else if (cloudEnabled) {
+                c.accentBlue to "云同步就绪"
+            } else {
+                c.inkTertiary to "已配对 · 离线"
+            }
+        }
+        syncStatus.discoveredPeers.isNotEmpty() -> c.flaggedOrange to "发现 ${syncStatus.discoveredPeers.size} 台设备"
+        else -> (if (syncStatus.running) c.accentBlue else c.inkTertiary) to "未配对"
+    }
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(containerColor)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 9.dp, vertical = 4.dp)
+    ) {
+        if (activeSyncing) {
+            CircularProgressIndicator(
+                strokeWidth = 1.6.dp,
+                color = c.accentBlue,
+                modifier = Modifier.size(11.dp)
+            )
+        } else {
+            Box(
+                Modifier
+                    .size(6.5.dp)
+                    .clip(CircleShape)
+                    .background(dotColor)
+            )
+        }
+        Text(
+            text = syncText,
+            fontSize = 11.5.sp,
+            color = c.inkPrimary,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum")
+        )
+    }
+}
+
 @Composable
 fun ReminderDivider(
     insetStart: Dp = 0.dp,

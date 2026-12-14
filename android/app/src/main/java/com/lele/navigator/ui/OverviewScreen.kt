@@ -29,6 +29,7 @@ import com.lele.navigator.model.ListStyle
 import com.lele.navigator.model.TaskListItem
 import com.lele.navigator.ui.components.ReminderCheckbox
 import com.lele.navigator.ui.components.ReminderDivider
+import com.lele.navigator.ui.components.SyncStatusPill
 import com.lele.navigator.ui.theme.RemindersTheme
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
@@ -57,58 +58,18 @@ fun OverviewScreen(
             .statusBarsPadding()
     ) {
         // Compact Top Utility Bar with Live Sync Status Pill
-        val sync = state.syncStatus
-        val onlinePaired = sync.pairedPeers.count { it.online }
-        val (dotColor, syncText) = when {
-            state.isSyncing -> c.accentBlue to "同步中…"
-            !sync.lastError.isNullOrBlank() -> c.danger to "同步异常"
-            sync.pairedPeers.isNotEmpty() && sync.syncedAt > 0L -> {
-                val timeStr = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
-                    .format(java.util.Date(sync.syncedAt))
-                (if (onlinePaired > 0) c.successGreen else c.successGreen.copy(alpha = 0.7f)) to "已同步 · $timeStr"
-            }
-            onlinePaired > 0 -> c.successGreen to "$onlinePaired 台在线"
-            sync.pairedPeers.isNotEmpty() -> c.inkTertiary to "已配对 · 离线"
-            sync.discoveredPeers.isNotEmpty() -> c.flaggedOrange to "发现 ${sync.discoveredPeers.size} 台设备"
-            else -> (if (sync.running) c.accentBlue else c.inkTertiary) to "未配对"
-        }
-
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(c.cardSurface)
-                    .clickable(onClick = onOpenSync)
-                    .padding(horizontal = 9.dp, vertical = 4.dp)
-            ) {
-                if (state.isSyncing) {
-                    CircularProgressIndicator(
-                        strokeWidth = 1.6.dp,
-                        color = c.accentBlue,
-                        modifier = Modifier.size(11.dp)
-                    )
-                } else {
-                    Box(
-                        Modifier
-                            .size(6.5.dp)
-                            .clip(CircleShape)
-                            .background(dotColor)
-                    )
-                }
-                Text(
-                    text = syncText,
-                    fontSize = 11.5.sp,
-                    color = c.inkPrimary,
-                    fontWeight = FontWeight.Medium
-                )
-            }
+            SyncStatusPill(
+                syncStatus = state.syncStatus,
+                isSyncing = state.isSyncing,
+                containerColor = c.cardSurface,
+                onClick = onOpenSync
+            )
 
             Spacer(Modifier.weight(1f))
 

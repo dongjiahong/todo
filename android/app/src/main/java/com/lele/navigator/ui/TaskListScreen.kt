@@ -67,6 +67,7 @@ import com.lele.navigator.ui.components.MiniProgressRing
 import com.lele.navigator.ui.components.ReminderCheckbox
 import com.lele.navigator.ui.components.ReminderDivider
 import com.lele.navigator.ui.components.ReminderPill
+import com.lele.navigator.ui.components.SyncStatusPill
 import com.lele.navigator.ui.components.ThumbnailCache
 import com.lele.navigator.ui.theme.RemindersTheme
 import kotlinx.coroutines.delay
@@ -79,7 +80,8 @@ fun TaskListScreen(
     vm: NavigatorViewModel,
     onOpenDrawer: () -> Unit,
     onNavigate: (NavRoute) -> Unit,
-    onOpenInspector: (String) -> Unit
+    onOpenInspector: (String) -> Unit,
+    onOpenSync: () -> Unit
 ) {
     val c = RemindersTheme.colors
     val context = LocalContext.current
@@ -186,7 +188,7 @@ fun TaskListScreen(
             .imePadding()
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Top Utility Bar: Drawer Trigger + Sort/Filter + Add/Done
+            // Top Utility Bar: Drawer Trigger + Live Sync Status + Sort/Filter + Add/Done
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
@@ -222,6 +224,19 @@ fun TaskListScreen(
                     )
                 }
 
+                Spacer(Modifier.width(6.dp))
+
+                SyncStatusPill(
+                    syncStatus = state.syncStatus,
+                    isSyncing = state.isSyncing,
+                    containerColor = c.subtleFill,
+                    onClick = {
+                        dismissEditing()
+                        onOpenSync()
+                    },
+                    modifier = Modifier.widthIn(max = 165.dp)
+                )
+
                 Spacer(Modifier.weight(1f))
 
                 if (state.editingTaskId != null) {
@@ -236,63 +251,21 @@ fun TaskListScreen(
                             .padding(horizontal = 10.dp, vertical = 4.dp)
                     )
                 } else if (route != NavRoute.Completed) {
-                    Box {
-                        val hasFilter = state.sortOrder != "manual" || state.priorityFilter != null
-                        IconButton(
-                            onClick = { showSortMenu = true },
-                            modifier = Modifier.size(32.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.SwapVert,
-                                contentDescription = "排序与筛选",
-                                tint = if (hasFilter) c.accentBlue else c.inkSecondary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = showSortMenu,
-                            onDismissRequest = { showSortMenu = false }
-                        ) {
-                            listOf(
-                                "manual" to "手动排序",
-                                "dueDate" to "按截止日期",
-                                "priority" to "按优先级",
-                                "createdAt" to "按创建时间"
-                            ).forEach { (id, label) ->
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = if (state.sortOrder == id) "✓ $label" else label,
-                                            fontWeight = if (state.sortOrder == id) FontWeight.SemiBold else FontWeight.Normal
-                                        )
-                                    },
-                                    onClick = {
-                                        vm.setSortOrder(id)
-                                        showSortMenu = false
-                                    }
-                                )
-                            }
-                            HorizontalDivider()
-                            listOf(
-                                null to "全部优先级",
-                                3 to "仅高优先级 (!!!)",
-                                2 to "仅中优先级 (!!)",
-                                1 to "仅低优先级 (!)"
-                            ).forEach { (prio, label) ->
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = if (state.priorityFilter == prio) "✓ $label" else label,
-                                            fontWeight = if (state.priorityFilter == prio) FontWeight.SemiBold else FontWeight.Normal
-                                        )
-                                    },
-                                    onClick = {
-                                        vm.setPriorityFilter(prio)
-                                        showSortMenu = false
-                                    }
-                                )
-                            }
-                        }
+                    val hasFilter = state.sortOrder != "manual" || state.priorityFilter != null
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .background(if (hasFilter) c.accentBlueSoft else Color.Transparent)
+                            .clickable { showSortMenu = true },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SwapVert,
+                            contentDescription = "排序与筛选",
+                            tint = if (hasFilter) c.accentBlue else c.inkSecondary,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
 
                     IconButton(
@@ -679,6 +652,21 @@ fun TaskListScreen(
                 )
             }
         }
+    }
+
+    // Sort & Priority Filter Bottom Sheet (matches app-wide Apple Reminders sheet style)
+    if (showSortMenu) {
+        SortAndFilterSheet(
+            sortOrder = state.sortOrder,
+            priorityFilter = state.priorityFilter,
+            onSelectSort = { vm.setSortOrder(it) },
+            onSelectPriority = { vm.setPriorityFilter(it) },
+            onReset = {
+                vm.setSortOrder("manual")
+                vm.setPriorityFilter(null)
+            },
+            onDismiss = { showSortMenu = false }
+        )
     }
 
     // Inline Quick Date Picker Sheet
@@ -1464,6 +1452,177 @@ private fun InlineThumbnailsRow(
                     }
                 }
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SortAndFilterSheet(
+    sortOrder: String,
+    priorityFilter: Int?,
+    onSelectSort: (String) -> Unit,
+    onSelectPriority: (Int?) -> Unit,
+    onReset: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val c = RemindersTheme.colors
+    val haptic = LocalHapticFeedback.current
+    val hasFilter = sortOrder != "manual" || priorityFilter != null
+
+    val sortOptions = listOf(
+        Triple("manual", "手动排序", Icons.Rounded.Reorder),
+        Triple("dueDate", "按截止日期", Icons.Rounded.CalendarToday),
+        Triple("priority", "按优先级", Icons.Rounded.Flag),
+        Triple("createdAt", "按创建时间", Icons.Rounded.Schedule)
+    )
+    val priorityOptions = listOf(
+        null to "全部",
+        1 to "低 !",
+        2 to "中 !!",
+        3 to "高 !!!"
+    )
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = c.cardSurface,
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        dragHandle = { SheetDragHandle() }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "排序与筛选",
+                    fontSize = 16.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = c.inkPrimary,
+                    modifier = Modifier.weight(1f)
+                )
+                if (hasFilter) {
+                    Text(
+                        text = "重置",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = c.inkSecondary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onReset()
+                            }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                }
+                Text(
+                    text = "完成",
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = c.accentBlue,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(onClick = onDismiss)
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "排序方式",
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = c.inkSecondary
+                )
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    sortOptions.forEachIndexed { idx, (id, label, icon) ->
+                        val selected = sortOrder == id
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelectSort(id)
+                                }
+                                .padding(horizontal = 4.dp, vertical = 11.dp)
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                tint = if (selected) c.accentBlue else c.inkSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                text = label,
+                                fontSize = 14.5.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (selected) c.accentBlue else c.inkPrimary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (selected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = "已选中",
+                                    tint = c.accentBlue,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        if (idx < sortOptions.lastIndex) {
+                            ReminderDivider(insetStart = 34.dp)
+                        }
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "优先级筛选",
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = c.inkSecondary
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    priorityOptions.forEach { (prio, label) ->
+                        val selected = priorityFilter == prio
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (selected) c.accentBlueSoft else c.subtleFill)
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelectPriority(prio)
+                                }
+                                .padding(vertical = 9.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 13.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (selected) c.accentBlue else c.inkSecondary
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
         }
     }
 }

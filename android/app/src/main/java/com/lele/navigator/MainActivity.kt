@@ -254,7 +254,14 @@ fun NavigatorRoot(
                         editingList = list
                         showAddList = true
                     },
-                    onOpenSync = { showSyncSheet = true },
+                    onOpenSync = {
+                        val sync = state.syncStatus
+                        if (sync.pairedPeers.isEmpty() && sync.cloud?.enabled == true) {
+                            showCloudSyncSheet = true
+                        } else {
+                            showSyncSheet = true
+                        }
+                    },
                     onOpenSettings = {
                         scope.launch { drawerState.close() }
                         showSettingsScreen = true
@@ -280,7 +287,15 @@ fun NavigatorRoot(
                     vm = vm,
                     onOpenDrawer = { scope.launch { drawerState.open() } },
                     onNavigate = { next -> route = next },
-                    onOpenInspector = { inspectorTaskId = it }
+                    onOpenInspector = { inspectorTaskId = it },
+                    onOpenSync = {
+                        val sync = state.syncStatus
+                        if (sync.pairedPeers.isEmpty() && sync.cloud?.enabled == true) {
+                            showCloudSyncSheet = true
+                        } else {
+                            showSyncSheet = true
+                        }
+                    }
                 )
             }
 
