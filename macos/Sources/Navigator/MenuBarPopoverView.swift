@@ -16,6 +16,7 @@ struct MenuBarPopoverView: View {
     @FocusState private var quickAddFocused: Bool
 
     private let maxVisibleCount = 10
+    private let popoverWidth: CGFloat = 384
 
     private struct MenuBarRowEntry: Identifiable {
         let task: TaskItem
@@ -65,7 +66,7 @@ struct MenuBarPopoverView: View {
         let visibleEntries = Array(allEntries.prefix(maxVisibleCount))
         let remainingCount = max(totalCount - visibleEntries.count, 0)
 
-        VStack(spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
             headerBar(totalCount: totalCount, visibleCount: visibleEntries.count)
 
             hairline
@@ -77,15 +78,34 @@ struct MenuBarPopoverView: View {
 
             if visibleEntries.isEmpty {
                 emptyStateView
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
             } else {
-                ViewThatFits(in: .vertical) {
-                    taskListContent(entries: visibleEntries)
-                    ScrollView {
-                        taskListContent(entries: visibleEntries)
+                ScrollView(.vertical, showsIndicators: true) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(visibleEntries.enumerated()), id: \.element.id) { idx, entry in
+                            MenuBarTaskRow(
+                                task: entry.task,
+                                store: store,
+                                isSubtask: entry.isSubtask,
+                                showListBadge: store.liveLists.count > 1,
+                                onOpen: {
+                                    openMainWindow(selecting: entry.task)
+                                }
+                            )
+                            if idx < visibleEntries.count - 1 {
+                                Rectangle()
+                                    .fill(Color.primary.opacity(0.06))
+                                    .frame(height: 1)
+                                    .padding(.leading, entry.isSubtask ? 52 : 36)
+                                    .padding(.trailing, 12)
+                            }
+                        }
                     }
-                    .frame(height: 440)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
-                .frame(maxHeight: 460)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
 
             if let undo = store.undoBanner {
@@ -97,7 +117,8 @@ struct MenuBarPopoverView: View {
 
             footerBar(totalCount: totalCount, remainingCount: remainingCount)
         }
-        .frame(width: 344)
+        .frame(width: popoverWidth, height: visibleEntries.isEmpty ? 240 : 480, alignment: .top)
+        .background(Color(nsColor: .windowBackgroundColor))
         .preferredColorScheme(store.appearance.colorScheme)
         .onAppear {
             syncSelectedList()
@@ -136,7 +157,7 @@ struct MenuBarPopoverView: View {
             Spacer()
 
             Button {
-                withAnimation(.easeOut(duration: 0.18)) {
+                withAnimation(.easeOut(duration: 0.16)) {
                     showQuickAdd.toggle()
                 }
             } label: {
@@ -278,27 +299,6 @@ struct MenuBarPopoverView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .background(Color.primary.opacity(0.025))
-        .transition(.opacity.combined(with: .move(edge: .top)))
-    }
-
-    // MARK: - Task List
-
-    private func taskListContent(entries: [MenuBarRowEntry]) -> some View {
-        VStack(spacing: 2) {
-            ForEach(entries) { entry in
-                MenuBarTaskRow(
-                    task: entry.task,
-                    store: store,
-                    isSubtask: entry.isSubtask,
-                    showListBadge: store.liveLists.count > 1,
-                    onOpen: {
-                        openMainWindow(selecting: entry.task)
-                    }
-                )
-            }
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 8)
     }
 
     // MARK: - Empty State
@@ -315,7 +315,7 @@ struct MenuBarPopoverView: View {
 
             if !showQuickAdd {
                 Button {
-                    withAnimation(.easeOut(duration: 0.18)) {
+                    withAnimation(.easeOut(duration: 0.16)) {
                         showQuickAdd = true
                     }
                 } label: {
@@ -333,8 +333,7 @@ struct MenuBarPopoverView: View {
                 .padding(.top, 2)
             }
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 36)
+        .padding(.vertical, 24)
     }
 
     // MARK: - Inline Undo Strip
@@ -468,7 +467,7 @@ struct MenuBarPopoverView: View {
     }
 }
 
-// MARK: - Compact Viewing Row
+// MARK: - Rich Viewing Row (Zero Layout Shift on Hover)
 
 private struct MenuBarTaskRow: View {
     let task: TaskItem
@@ -491,16 +490,31 @@ private struct MenuBarTaskRow: View {
         DateHelper.dueBadge(task.dueAt, settled: task.isDone)
     }
 
+    private var createdLabel: String? {
+        DateHelper.createdLabel(task.createdAt)
+    }
+
+    private var cleanNotes: String {
+        task.notes
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "\n", with: " ")
+    }
+
+    private var taskTags: [TagItem] {
+        Array(task.tagIds.compactMap { store.tag(for: $0) }.prefix(2))
+    }
+
     private var subtaskProgress: (done: Int, total: Int) {
         isSubtask ? (0, 0) : store.subtaskProgress(of: task.id)
     }
 
-    private var hasNotes: Bool {
-        !task.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
     private var hasMetaRow: Bool {
-        dueBadge != nil || showListBadge || subtaskProgress.total > 0 || hasNotes || !task.attachmentList.isEmpty
+        dueBadge != nil
+            || createdLabel != nil
+            || showListBadge
+            || !taskTags.isEmpty
+            || subtaskProgress.total > 0
+            || !task.attachmentList.isEmpty
     }
 
     var body: some View {
@@ -511,20 +525,29 @@ private struct MenuBarTaskRow: View {
                 size: 15,
                 onToggle: { store.toggleCompleteAnimated(id: task.id) }
             )
-            .padding(.top, 0.5)
+            .padding(.top, 1)
 
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 4) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
                     if task.taskPriority != .none {
                         Text(task.taskPriority.bangPrefix)
                             .font(.system(size: 12.5, weight: .bold))
                             .foregroundStyle(task.taskPriority == .high ? NavTheme.danger : list.swiftUIColor)
                     }
                     Text(task.title.isEmpty ? "未命名提醒" : task.title)
-                        .font(.system(size: 13))
+                        .font(.system(size: 13.5, weight: .medium))
                         .foregroundStyle(isCompleting ? .secondary : .primary)
                         .strikethrough(isCompleting, color: .secondary.opacity(0.6))
                         .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                }
+
+                if !cleanNotes.isEmpty {
+                    Text(cleanNotes)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .truncationMode(.tail)
                         .multilineTextAlignment(.leading)
                 }
 
@@ -543,6 +566,17 @@ private struct MenuBarTaskRow: View {
                                 }
                             }
                             .foregroundStyle(dueColor(for: badge.tone))
+                            .fixedSize()
+                        } else if let created = createdLabel {
+                            HStack(spacing: 3) {
+                                Image(systemName: "clock")
+                                    .font(.system(size: 9.5))
+                                Text(created)
+                                    .font(.system(size: 11))
+                                    .monospacedDigit()
+                            }
+                            .foregroundStyle(.tertiary)
+                            .fixedSize()
                         }
 
                         if showListBadge {
@@ -557,6 +591,13 @@ private struct MenuBarTaskRow: View {
                             }
                         }
 
+                        ForEach(taskTags) { tag in
+                            Text("#\(tag.label)")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(tag.hue.color.opacity(0.9))
+                                .lineLimit(1)
+                        }
+
                         if subtaskProgress.total > 0 {
                             HStack(spacing: 3.5) {
                                 MiniProgressRing(done: subtaskProgress.done, total: subtaskProgress.total)
@@ -565,59 +606,62 @@ private struct MenuBarTaskRow: View {
                                     .foregroundStyle(.secondary)
                                     .monospacedDigit()
                             }
-                        }
-
-                        if hasNotes {
-                            Image(systemName: "text.alignleft")
-                                .font(.system(size: 9.5))
-                                .foregroundStyle(.tertiary)
+                            .fixedSize()
                         }
 
                         if !task.attachmentList.isEmpty {
-                            Image(systemName: "photo")
-                                .font(.system(size: 9.5))
-                                .foregroundStyle(.tertiary)
+                            HStack(spacing: 2.5) {
+                                Image(systemName: "photo")
+                                    .font(.system(size: 9.5))
+                                if task.attachmentList.count > 1 {
+                                    Text("\(task.attachmentList.count)")
+                                        .font(.system(size: 10.5))
+                                        .monospacedDigit()
+                                }
+                            }
+                            .foregroundStyle(.tertiary)
+                            .fixedSize()
                         }
                     }
+                    .padding(.top, 1)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            HStack(spacing: 6) {
-                if hovered {
-                    Button {
-                        store.toggleFlag(id: task.id)
-                    } label: {
-                        Image(systemName: task.isFlagged ? "flag.fill" : "flag")
-                            .font(.system(size: 11))
-                            .foregroundStyle(task.isFlagged ? NavTheme.flaggedOrange : .secondary)
-                            .frame(width: 20, height: 20)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help(task.isFlagged ? "取消旗标" : "添加旗标")
-
-                    Button(action: onOpen) {
-                        Image(systemName: "arrow.up.right")
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 20, height: 20)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help("在主窗口中定位")
-                } else if task.isFlagged {
-                    Image(systemName: "flag.fill")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(NavTheme.flaggedOrange)
-                        .padding(.trailing, 2)
+            // Fixed-width trailing action slot so hovering NEVER changes text wrapping or row height.
+            HStack(spacing: 4) {
+                Button {
+                    store.toggleFlag(id: task.id)
+                } label: {
+                    Image(systemName: task.isFlagged ? "flag.fill" : "flag")
+                        .font(.system(size: 11))
+                        .foregroundStyle(task.isFlagged ? NavTheme.flaggedOrange : .secondary)
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .opacity(hovered || task.isFlagged ? 1 : 0)
+                .allowsHitTesting(hovered || task.isFlagged)
+                .help(task.isFlagged ? "取消旗标" : "添加旗标")
+
+                Button(action: onOpen) {
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .opacity(hovered ? 1 : 0)
+                .allowsHitTesting(hovered)
+                .help("在主窗口中定位")
             }
+            .frame(width: 44, alignment: .trailing)
             .padding(.top, 1)
         }
         .padding(.leading, isSubtask ? 24 : 8)
         .padding(.trailing, 8)
-        .padding(.vertical, 7)
+        .padding(.vertical, 8)
         .overlay(alignment: .leading) {
             if isSubtask {
                 Rectangle()
@@ -636,13 +680,10 @@ private struct MenuBarTaskRow: View {
             onOpen()
         }
         .onHover { over in
-            withAnimation(.easeOut(duration: 0.15)) {
-                hovered = over
-            }
+            hovered = over
         }
-        .scaleEffect(isCompleting ? 0.985 : 1.0, anchor: .leading)
         .opacity(isCompleting ? 0.35 : 1.0)
-        .animation(.spring(response: 0.24, dampingFraction: 0.82), value: isCompleting)
+        .animation(.easeOut(duration: 0.2), value: isCompleting)
         .contextMenu {
             Button("标记为已完成") {
                 store.toggleCompleteAnimated(id: task.id)
