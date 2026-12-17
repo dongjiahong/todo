@@ -6,7 +6,7 @@ struct NavigatorApp: App {
     @State private var store = NavigatorStore()
 
     var body: some Scene {
-        WindowGroup("TODO") {
+        WindowGroup("TODO", id: "main") {
             ContentView(store: store)
                 .frame(minWidth: 740, minHeight: 520)
                 .preferredColorScheme(store.appearance.colorScheme)
@@ -123,91 +123,9 @@ struct NavigatorApp: App {
         }
 
         MenuBarExtra("TODO", systemImage: "checklist") {
-            MenuBarQuickCaptureView(store: store)
+            MenuBarPopoverView(store: store)
         }
         .menuBarExtraStyle(.window)
-    }
-}
-
-private struct MenuBarQuickCaptureView: View {
-    @Bindable var store: NavigatorStore
-    @State private var title: String = ""
-    @State private var selectedListID: String = TaskListItem.defaultID
-    @State private var dueToday: Bool = true
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("快速记录 TODO")
-                    .font(.system(size: 13, weight: .semibold))
-                Spacer()
-                Text("今日待办 \(store.todayCount)")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-            }
-
-            TextField("输入标题（支持 #标签、!1-!3、今天/明天 18:00）", text: $title)
-                .textFieldStyle(.roundedBorder)
-                .font(.system(size: 13))
-                .focused($focused)
-                .onSubmit { saveQuickTask() }
-
-            HStack(spacing: 8) {
-                Picker("", selection: $selectedListID) {
-                    ForEach(store.liveLists) { list in
-                        Text(list.name).tag(list.id)
-                    }
-                }
-                .labelsHidden()
-                .frame(maxWidth: 120)
-
-                Toggle("今天", isOn: $dueToday)
-                    .toggleStyle(.checkbox)
-                    .font(.system(size: 12))
-
-                Spacer()
-
-                Button("添加") { saveQuickTask() }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                    .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-
-            Divider()
-
-            HStack {
-                Button("打开主窗口") {
-                    NSApp.activate(ignoringOtherApps: true)
-                    for win in NSApp.windows where win.canBecomeMain {
-                        win.makeKeyAndOrderFront(nil)
-                        break
-                    }
-                }
-                .buttonStyle(.plain)
-                .font(.system(size: 12))
-                .foregroundStyle(NavTheme.accentBlue)
-                Spacer()
-            }
-        }
-        .padding(12)
-        .frame(width: 310)
-        .onAppear {
-            if let first = store.liveLists.first, !store.liveLists.contains(where: { $0.id == selectedListID }) {
-                selectedListID = first.id
-            }
-            focused = true
-        }
-    }
-
-    private func saveQuickTask() {
-        let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else { return }
-        let due = dueToday ? DateHelper.presetDate(daysOffset: 0, hour: 18) : nil
-        let saved = store.createInlineTask(in: selectedListID, title: clean, dueAt: due, focusInline: false)
-        store.applyQuickSyntaxIfNeeded(id: saved.id)
-        title = ""
     }
 }
 
