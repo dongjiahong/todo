@@ -478,6 +478,8 @@ struct PairedPeer: Codable, Identifiable, Equatable {
 }
 
 struct CloudSyncConfig: Codable, Equatable {
+    static let defaultProxyURL = "127.0.0.1:7890"
+
     var enabled: Bool = false
     var endpoint: String = ""
     var bucket: String = ""
@@ -486,6 +488,8 @@ struct CloudSyncConfig: Codable, Equatable {
     var accessKeyId: String = ""
     var secretAccessKey: String = ""
     var passphrase: String = ""
+    var proxyEnabled: Bool = false
+    var proxyUrl: String = CloudSyncConfig.defaultProxyURL
 
     init(
         enabled: Bool = false,
@@ -495,7 +499,9 @@ struct CloudSyncConfig: Codable, Equatable {
         region: String = "auto",
         accessKeyId: String = "",
         secretAccessKey: String = "",
-        passphrase: String = ""
+        passphrase: String = "",
+        proxyEnabled: Bool = false,
+        proxyUrl: String = CloudSyncConfig.defaultProxyURL
     ) {
         self.enabled = enabled
         self.endpoint = endpoint
@@ -505,6 +511,8 @@ struct CloudSyncConfig: Codable, Equatable {
         self.accessKeyId = accessKeyId
         self.secretAccessKey = secretAccessKey
         self.passphrase = passphrase
+        self.proxyEnabled = proxyEnabled
+        self.proxyUrl = proxyUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Self.defaultProxyURL : proxyUrl
     }
 
     init(from decoder: Decoder) throws {
@@ -517,6 +525,9 @@ struct CloudSyncConfig: Codable, Equatable {
         accessKeyId = try c.decodeIfPresent(String.self, forKey: .accessKeyId) ?? ""
         secretAccessKey = try c.decodeIfPresent(String.self, forKey: .secretAccessKey) ?? ""
         passphrase = try c.decodeIfPresent(String.self, forKey: .passphrase) ?? ""
+        proxyEnabled = try c.decodeIfPresent(Bool.self, forKey: .proxyEnabled) ?? false
+        let decodedProxy = try c.decodeIfPresent(String.self, forKey: .proxyUrl) ?? ""
+        proxyUrl = decodedProxy.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Self.defaultProxyURL : decodedProxy
     }
 }
 

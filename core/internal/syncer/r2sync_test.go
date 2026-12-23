@@ -289,7 +289,7 @@ func TestCloudSyncCompaction(t *testing.T) {
 	_ = stA.SetMeta(metaCloudDeltaCount, "49")
 	syncA.NotifyLocalWrite()
 
-	client, err := newS3Client(cfg.Endpoint, cfg.Bucket, cfg.Region, cfg.AccessKeyID, cfg.SecretAccessKey)
+	client, err := newS3Client(cfg.Endpoint, cfg.Bucket, cfg.Region, cfg.AccessKeyID, cfg.SecretAccessKey, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,5 +302,87 @@ func TestCloudSyncCompaction(t *testing.T) {
 	mock.mu.Unlock()
 	if !hasSnap {
 		t.Fatalf("expected snapshot.json.gz after compaction")
+	}
+}
+
+func TestCloudSyncWithProxy(t *testing.T) {
+	_, s3Srv := newMockS3(t, "bucket-proxy")
+
+	var proxyHits int
+	var mu sync.Mutex
+	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		proxyHits++
+		mu.Unlock()
+		outReq, err := http.NewRequestWithContext(r.Context(), r.Method, r.RequestURI, r.Body)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		outReq.Header = r.Header.Clone()
+		resp, err := http.DefaultTransport.RoundTrip(outReq)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		defer resp.Body.Close()
+		for k, vals := range resp.Header {
+			for _, v := range vals {
+				w.Header().Add(k, v)
+			}
+		}
+		w.WriteHeader(resp.StatusCode)
+		_, _ = io.Copy(w, resp.Body)
+	}))
+	defer proxySrv.Close()
+
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	s := New(st, "dev_proxy", "Mac")
+
+	// Verify bare host:port format (without scheme) is accepted and routes via proxy.
+	cfg := model.CloudSyncConfig{
+		Enabled:         true,
+		Endpoint:        s3Srv.URL,
+		Bucket:          "bucket-proxy",
+		Prefix:          "todo",
+		AccessKeyID:     "AK",
+		SecretAccessKey: "SK",
+		ProxyEnabled:    true,
+		ProxyURL:        strings.TrimPrefix(proxySrv.URL, "http://"),
+	}
+	if err := s.TestCloudConfig(cfg); err != nil {
+		t.Fatalf("TestCloudConfig via proxy failed: %v", err)
+	}
+	mu.Lock()
+	hits := proxyHits
+	mu.Unlock()
+	if hits < 3 {
+		t.Fatalf("expected proxy to handle list/put/delete (>=3 hits), got %d", hits)
+	}
+
+	// Verify default proxy URL when left empty.
+	saved, err := s.SaveCloudConfig(model.CloudSyncConfig{
+		Enabled:         false,
+		Endpoint:        s3Srv.URL,
+		Bucket:          "bucket-proxy",
+		AccessKeyID:     "AK",
+		SecretAccessKey: "SK",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.ProxyURL != defaultCloudProxyURL {
+		t.Fatalf("expected default proxy %q, got %q", defaultCloudProxyURL, saved.ProxyURL)
+	}
+
+	// Verify unsupported proxy scheme is rejected.
+	badCfg := cfg
+	badCfg.ProxyURL = "ftp" + "://127.0.0.1:7890"
+	if _, err := s.SaveCloudConfig(badCfg); err == nil {
+		t.Fatalf("expected error for unsupported proxy scheme")
 	}
 }

@@ -143,6 +143,8 @@ type CloudSyncConfig struct {
 	AccessKeyID     string `json:"accessKeyId"`
 	SecretAccessKey string `json:"secretAccessKey"`
 	Passphrase      string `json:"passphrase,omitempty"`
+	ProxyEnabled    bool   `json:"proxyEnabled,omitempty"`
+	ProxyURL        string `json:"proxyUrl,omitempty"`
 }
 
 // CloudSyncStatus summarizes Cloudflare R2 / S3 fallback sync state.

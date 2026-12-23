@@ -550,6 +550,26 @@ struct SettingsView: View {
                             .textFieldStyle(.roundedBorder)
                             .font(.system(size: 12))
                     }
+
+                    Divider()
+                        .padding(.vertical, 2)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 8) {
+                            Toggle("使用代理连接云端（仅 Mac 端）", isOn: $cloudConfig.proxyEnabled)
+                                .toggleStyle(.checkbox)
+                                .font(.system(size: 12, weight: .medium))
+                            Spacer()
+                            Text("支持 HTTP / SOCKS5")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.tertiary)
+                        }
+                        TextField("127.0.0.1:7890", text: $cloudConfig.proxyUrl)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12, design: .monospaced))
+                            .disabled(!cloudConfig.proxyEnabled)
+                            .opacity(cloudConfig.proxyEnabled ? 1.0 : 0.6)
+                    }
                 }
                 .padding(12)
                 .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
@@ -600,7 +620,9 @@ struct SettingsView: View {
                     Spacer()
 
                     Button("复制配置") {
-                        if let data = try? JSONEncoder().encode(cloudConfig),
+                        var exportCfg = cloudConfig
+                        exportCfg.proxyEnabled = false
+                        if let data = try? JSONEncoder().encode(exportCfg),
                            let str = String(data: data, encoding: .utf8) {
                             NSPasteboard.general.clearContents()
                             NSPasteboard.general.setString(str, forType: .string)

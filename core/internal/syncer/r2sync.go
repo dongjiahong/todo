@@ -31,6 +31,7 @@ const (
 
 	e2eMagicHeader        = "TDE1"
 	compactDeltaThreshold = 50
+	defaultCloudProxyURL  = "127.0.0.1:7890"
 )
 
 type cloudDeltaPayload struct {
@@ -64,24 +65,37 @@ func normalizeCloudConfig(cfg model.CloudSyncConfig) model.CloudSyncConfig {
 	cfg.AccessKeyID = strings.TrimSpace(cfg.AccessKeyID)
 	cfg.SecretAccessKey = strings.TrimSpace(cfg.SecretAccessKey)
 	cfg.Passphrase = strings.TrimSpace(cfg.Passphrase)
+	cfg.ProxyURL = strings.TrimSpace(cfg.ProxyURL)
+	if cfg.ProxyURL == "" {
+		cfg.ProxyURL = defaultCloudProxyURL
+	}
 	return cfg
+}
+
+func activeCloudProxyURL(cfg model.CloudSyncConfig) string {
+	if !cfg.ProxyEnabled {
+		return ""
+	}
+	return cfg.ProxyURL
 }
 
 func loadCloudConfig(st *store.Store) model.CloudSyncConfig {
 	raw := st.GetMeta(metaCloudConfig)
 	if raw == "" {
 		return model.CloudSyncConfig{
-			Enabled: false,
-			Prefix:  "todo",
-			Region:  "auto",
+			Enabled:  false,
+			Prefix:   "todo",
+			Region:   "auto",
+			ProxyURL: defaultCloudProxyURL,
 		}
 	}
 	var cfg model.CloudSyncConfig
 	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
 		return model.CloudSyncConfig{
-			Enabled: false,
-			Prefix:  "todo",
-			Region:  "auto",
+			Enabled:  false,
+			Prefix:   "todo",
+			Region:   "auto",
+			ProxyURL: defaultCloudProxyURL,
 		}
 	}
 	return normalizeCloudConfig(cfg)
@@ -90,6 +104,11 @@ func loadCloudConfig(st *store.Store) model.CloudSyncConfig {
 func saveCloudConfig(st *store.Store, cfg model.CloudSyncConfig) (model.CloudSyncConfig, error) {
 	prev := loadCloudConfig(st)
 	cfg = normalizeCloudConfig(cfg)
+	if cfg.ProxyEnabled {
+		if _, err := parseProxyURL(cfg.ProxyURL); err != nil {
+			return cfg, err
+		}
+	}
 	raw, err := json.Marshal(cfg)
 	if err != nil {
 		return cfg, err
@@ -109,7 +128,7 @@ func saveCloudConfig(st *store.Store, cfg model.CloudSyncConfig) (model.CloudSyn
 
 func testCloudConnection(ctx context.Context, cfg model.CloudSyncConfig) error {
 	cfg = normalizeCloudConfig(cfg)
-	client, err := newS3Client(cfg.Endpoint, cfg.Bucket, cfg.Region, cfg.AccessKeyID, cfg.SecretAccessKey)
+	client, err := newS3Client(cfg.Endpoint, cfg.Bucket, cfg.Region, cfg.AccessKeyID, cfg.SecretAccessKey, activeCloudProxyURL(cfg))
 	if err != nil {
 		return err
 	}
@@ -130,7 +149,7 @@ func (s *Syncer) runCloudSyncOnce(ctx context.Context) (cloudSyncResult, error) 
 	if !cfg.Enabled {
 		return res, nil
 	}
-	client, err := newS3Client(cfg.Endpoint, cfg.Bucket, cfg.Region, cfg.AccessKeyID, cfg.SecretAccessKey)
+	client, err := newS3Client(cfg.Endpoint, cfg.Bucket, cfg.Region, cfg.AccessKeyID, cfg.SecretAccessKey, activeCloudProxyURL(cfg))
 	if err != nil {
 		return res, err
 	}
